@@ -1526,8 +1526,22 @@ function drawPerson(){
     <div><dt>الكلية</dt><dd>${esc(r?(collegeOfA(r.answers)||"—"):"—")}</dd></div>
     <div><dt>الاستمارة</dt><dd>${r?"أُرسلت "+esc(fmtDate(r.createdAt))+(r.updatedAt!==r.createdAt?" · آخر تعديل "+esc(fmtDate(r.updatedAt)):""):"لم يرسل بعد"}</dd></div></dl>
     ${r?'<div class="row" style="margin-top:14px"><button class="btn sm" type="button" id="ppDlC">تنزيل CSV</button><button class="btn ghost sm" type="button" id="ppDlJ">تنزيل JSON</button></div>':""}</div>`+
+    ((has("requests")||has("data"))&&(!p.role||isOwner())?`<div class="adm-card"><h3>إجراءات إدارية</h3><p class="sub">تُسجَّل كل الإجراءات في سجل النشاط.</p>
+      ${has("data")?`<div class="af"><label for="ppNm">الاسم (البيانات الشخصية)</label><div class="row" style="justify-content:flex-start;gap:8px"><input id="ppNm" type="text" maxlength="100" value="${esc(p.name)}" style="flex:1;min-width:200px"><button class="btn sm" type="button" id="ppNmB">حفظ الاسم</button></div></div>`:""}
+      ${has("requests")&&r?`<div class="row" style="justify-content:flex-start;margin-top:10px"><button class="btn sm" type="button" id="ppGr">السماح بتعديل الاستمارة (مرة واحدة)</button><button class="btn ghost sm" type="button" id="ppDel" style="color:#b3261e">حذف الاستمارة</button></div>`:""}
+      <div class="amsg" id="ppM" role="status" style="margin-top:10px"></div></div>`:"")+
     (r?ppAnalysis(r.answers):"")+(r?`<div class="adm-card"><h3>الإجابات</h3>${ansHtml(r.answers)}</div>`:'<div class="adm-note">لم يُرسل هذا المستخدم الاستمارة بعد.</div>')+hist+reqs;
   done();
+  const act=async(a,extra,ok)=>{
+    $$("#ppGr,#ppDel,#ppNmB").forEach(x=>x.disabled=true);
+    const q=await post(Object.assign({action:"person_act",id:p.id,act:a},extra||{})); if(!q) return;
+    if(okRes(q)){ const w=await post({action:"person",id:p.id}); if(w&&okRes(w)) PPL.det=w.j; await adminInit(); aMsg("ppM",ok,true); return; }
+    $$("#ppGr,#ppDel,#ppNmB").forEach(x=>x.disabled=false);
+    aMsg("ppM",q.status===403?"لا تملك صلاحية هذا الإجراء.":q.status===409?"لا توجد استمارة لهذا المستخدم.":q.status===400?"الاسم غير صالح (ثلاث كلمات تقريبًا، 6 أحرف على الأقل).":"تعذر تنفيذ الإجراء. حاول مرة أخرى.");
+  };
+  if($("#ppNmB")) $("#ppNmB").onclick=()=>{const n=$("#ppNm").value.trim().replace(/\s+/g," "); if(n===p.name){aMsg("ppM","لا يوجد تغيير.");return;} act("edit_name",{name:n},"تم تعديل الاسم.");};
+  if($("#ppGr")) $("#ppGr").onclick=()=>act("grant_edit",null,"تم السماح للمستخدم بتعديل استمارته مرة واحدة.");
+  if($("#ppDel")) $("#ppDel").onclick=()=>{ if(confirm("حذف استمارة «"+p.name+"» نهائيًّا مع كل نسخها السابقة؟ لا يمكن التراجع، وسيستطيع المستخدم تقديم استمارة جديدة.")) act("delete_form",null,"تم حذف الاستمارة."); };
   if(r){
     const rec=[{id:p.id,ts:r.updatedAt,a:Object.assign({},r.answers)}], nm=(p.name||"user").replace(/[^\p{L}\p{N}]+/gu,"_").slice(0,40)||"user";
     $("#ppDlC").onclick=()=>download("user-"+nm+".csv","text/csv;charset=utf-8",csvOf(rec));
@@ -1665,13 +1679,14 @@ const LOG_CATS=[["","كل الأنشطة"],["accounts","الحسابات"],["for
 const LOG_L={signup:["أنشأ حسابًا","ok"],login:["سجّل الدخول",""],login_failed:["محاولة دخول فاشلة","no"],logout:["سجّل الخروج",""],profile_update:["عدّل بيانات حسابه",""],
   form_ack:["اطّلع على تنبيه الإرسال لمرة واحدة",""],form_submit:["أرسل الاستمارة","ok"],form_edit:["عدّل استمارته المرسلة","ok"],
   edit_request:["أرسل طلب تعديل","wait"],edit_cancel:["ألغى طلب التعديل",""],edit_decide:["قرّر في طلب تعديل",""],
-  user_view:["اطّلع على بيانات مستخدم",""],admin_login:["دخل لوحة الإدارة",""],admin_login_failed:["محاولة دخول فاشلة للوحة الإدارة","no"],admin_logout:["خرج من لوحة الإدارة",""],
+  user_view:["اطّلع على بيانات مستخدم",""],person_act:["إجراء إداري على مستخدم",""],admin_login:["دخل لوحة الإدارة",""],admin_login_failed:["محاولة دخول فاشلة للوحة الإدارة","no"],admin_logout:["خرج من لوحة الإدارة",""],
   settings_update:["غيّر حالة الاستمارة",""],admin_add:["أضاف مسؤولًا","ok"],admin_update:["عدّل صلاحيات مسؤول",""],admin_remove:["أزال مسؤولًا","no"],password_reset:["أعاد تعيين كلمة مرور مستخدم",""]};
 const logWhen=t=>{try{return new Date(t).toLocaleString("ar-EG",{dateStyle:"medium",timeStyle:"medium",timeZone:"Africa/Cairo"});}catch(e){return String(t||"");}};
 const logWho=p=>p&&(p.name||p.email)?`<div class="who"><b>${esc(p.name||p.email)}</b>${p.name&&p.email?`<small>${esc(p.email)}</small>`:""}</div>`:"—";
 function logNote(x){
   const d=x.detail||{};
   switch(x.action){
+    case "person_act": return ({delete_form:"حذف الاستمارة",grant_edit:"منح تعديل للاستمارة",edit_name:"تعديل الاسم"})[d.act]||"";
     case "edit_decide": return (d.decision==="approve"?"موافقة":"رفض")+(d.note?" — "+d.note:"");
     case "edit_request": return d.reason||"";
     case "settings_update": return (d.state==="open"?"مفتوحة":"مغلقة")+(d.closeAt?" · إغلاق تلقائي: "+logWhen(d.closeAt):"")+(d.message?" · "+d.message:"");

@@ -340,6 +340,52 @@ module.exports = async (req, res) => {
       });
     }
 
+    /* ---- actions on one person: delete the form, allow one form edit, edit the name ---- */
+    if (b.action === "person_act") {
+      const uid = String(b.id || ""), act = String(b.act || "");
+      if (!UUID.test(uid) || !["delete_form", "grant_edit", "edit_name"].includes(act)) return L.send(res, 400, { ok: false });
+      if (!L.can(me, act === "edit_name" ? "data" : "requests")) return L.send(res, 403, { ok: false, error: "forbidden" });
+      const [pr, rr, ar] = await Promise.all([
+        S.db("profiles?id=eq." + enc(uid) + "&select=id,full_name,email&limit=1"),
+        S.db("responses?user_id=eq." + enc(uid) + "&select=id,answers&limit=1"),
+        S.db("admins?user_id=eq." + enc(uid) + "&select=role&limit=1")
+      ]);
+      if (!pr.ok || !rr.ok || !ar.ok) return L.send(res, 502, { ok: false });
+      const p = pr.j[0], r = rr.j[0];
+      if (!p) return L.send(res, 404, { ok: false, error: "not_found" });
+      if (me.colleges && !(r && L.inScope(me, L.collegeOf(r.answers)))) return L.send(res, 404, { ok: false, error: "not_found" });
+      if (ar.j[0] && !owner) return L.send(res, 403, { ok: false, error: "forbidden" });
+      const now = new Date().toISOString();
+      if (act === "edit_name") {
+        const name = S.cleanName(b.name);
+        if (!S.validName(name)) return L.send(res, 400, { ok: false, error: "name" });
+        const u = await S.db("profiles?id=eq." + enc(uid), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: { full_name: name } });
+        if (!u.ok) return L.send(res, 502, { ok: false });
+        await L.logEvent(req, { uid: me.uid, action: "person_act", target: uid, targetEmail: p.email, detail: { act, from: p.full_name, to: name } });
+      } else if (act === "grant_edit") {
+        if (!r) return L.send(res, 409, { ok: false, error: "no_form" });
+        const base = { status: "approved", admin_note: "منح من الإدارة", decided_at: now, decided_by: me.uid };
+        const up = await S.db("edit_requests?user_id=eq." + enc(uid) + "&status=eq.pending&select=id", { method: "PATCH", headers: { Prefer: "return=representation" }, body: base });
+        if (!up.ok) return L.send(res, 502, { ok: false });
+        if (!up.j.length) {
+          const ex = await S.db("edit_requests?user_id=eq." + enc(uid) + "&status=eq.approved&select=id&limit=1");
+          if (!ex.ok) return L.send(res, 502, { ok: false });
+          if (!ex.j.length) {
+            const ins = await S.db("edit_requests", { method: "POST", headers: { Prefer: "return=minimal" }, body: Object.assign({ user_id: uid, reason: "منح تعديل من الإدارة" }, base) });
+            if (!ins.ok) return L.send(res, 502, { ok: false });
+          }
+        }
+        await L.logEvent(req, { uid: me.uid, action: "person_act", target: uid, targetEmail: p.email, detail: { act } });
+      } else {
+        if (!r) return L.send(res, 409, { ok: false, error: "no_form" });
+        await S.db("edit_requests?user_id=eq." + enc(uid) + "&status=in.(pending,approved)", { method: "PATCH", headers: { Prefer: "return=minimal" }, body: { status: "rejected", admin_note: "حُذفت الاستمارة", decided_at: now, decided_by: me.uid } });
+        const d = await S.db("responses?user_id=eq." + enc(uid), { method: "DELETE", headers: { Prefer: "return=minimal" } });
+        if (!d.ok) return L.send(res, 502, { ok: false });
+        await L.logEvent(req, { uid: me.uid, action: "person_act", target: uid, targetEmail: p.email, detail: { act, college: L.collegeOf(r.answers) || "" } });
+      }
+      return L.send(res, 200, { ok: true });
+    }
+
     /* ---- activity log (owner only): newest first, optional category and e-mail search, paged by id ---- */
     if (b.action === "logs") {
       if (!owner) return L.send(res, 403, { ok: false, error: "forbidden" });
@@ -347,7 +393,7 @@ module.exports = async (req, res) => {
         accounts: ["signup", "login", "login_failed", "logout", "profile_update"],
         form: ["form_ack", "form_submit", "form_edit"],
         requests: ["edit_request", "edit_cancel", "edit_decide"],
-        admin: ["user_view", "admin_login", "admin_login_failed", "admin_logout", "settings_update", "admin_add", "admin_update", "admin_remove", "password_reset"]
+        admin: ["user_view", "person_act", "admin_login", "admin_login_failed", "admin_logout", "settings_update", "admin_add", "admin_update", "admin_remove", "password_reset"]
       };
       const PAGE = 100;
       let path = "activity_logs?select=id,created_at,actor_id,actor_email,action,target_id,target_email,detail,ip&order=id.desc&limit=" + (PAGE + 1);
