@@ -343,8 +343,8 @@ module.exports = async (req, res) => {
     /* ---- actions on one person: delete the form, allow one form edit, edit the name ---- */
     if (b.action === "person_act") {
       const uid = String(b.id || ""), act = String(b.act || "");
-      if (!UUID.test(uid) || !["delete_form", "grant_edit", "edit_name"].includes(act)) return L.send(res, 400, { ok: false });
-      if (!L.can(me, act === "edit_name" ? "data" : "requests")) return L.send(res, 403, { ok: false, error: "forbidden" });
+      if (!UUID.test(uid) || !["delete_form", "grant_edit", "edit_name", "edit_nid"].includes(act)) return L.send(res, 400, { ok: false });
+      if (!L.can(me, act === "edit_name" || act === "edit_nid" ? "data" : "requests")) return L.send(res, 403, { ok: false, error: "forbidden" });
       const [pr, rr, ar] = await Promise.all([
         S.db("profiles?id=eq." + enc(uid) + "&select=id,full_name,email&limit=1"),
         S.db("responses?user_id=eq." + enc(uid) + "&select=id,answers&limit=1"),
@@ -362,6 +362,16 @@ module.exports = async (req, res) => {
         const u = await S.db("profiles?id=eq." + enc(uid), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: { full_name: name } });
         if (!u.ok) return L.send(res, 502, { ok: false });
         await L.logEvent(req, { uid: me.uid, action: "person_act", target: uid, targetEmail: p.email, detail: { act, from: p.full_name, to: name } });
+      } else if (act === "edit_nid") {
+        const nid = S.EN(b.nid).replace(/\s/g, "");
+        if (!S.validNid(nid)) return L.send(res, 400, { ok: false, error: "nid" });
+        const hash = S.nidHash(nid);
+        const dup = await S.db("profiles?nid_hash=eq." + hash + "&id=neq." + enc(uid) + "&select=id&limit=1");
+        if (!dup.ok) return L.send(res, 502, { ok: false });
+        if (dup.j.length) return L.send(res, 409, { ok: false, error: "nid_exists" });
+        const u = await S.db("profiles?id=eq." + enc(uid), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: { nid_hash: hash, nid_enc: S.nidEnc(nid), nid_last4: nid.slice(-4) } });
+        if (!u.ok) return L.send(res, u.status === 409 ? 409 : 502, { ok: false, error: u.status === 409 ? "nid_exists" : undefined });
+        await L.logEvent(req, { uid: me.uid, action: "person_act", target: uid, targetEmail: p.email, detail: { act, last4: nid.slice(-4) } });
       } else if (act === "grant_edit") {
         if (!r) return L.send(res, 409, { ok: false, error: "no_form" });
         const base = { status: "approved", admin_note: "منح من الإدارة", decided_at: now, decided_by: me.uid };
