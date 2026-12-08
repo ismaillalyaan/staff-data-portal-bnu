@@ -101,3 +101,36 @@ alter table public.edit_requests enable row level security;
 
 -- First owner (run once, with the email of an account that already signed up on the portal):
 -- insert into public.admins (user_id, role) select id, 'owner' from auth.users where email = 'you@example.com' on conflict (user_id) do nothing;
+
+-- ===== Main platform: extra forms (labs, faculty). Applied once in Supabase. =====
+create table if not exists public.form_entries (
+  id uuid primary key default gen_random_uuid(),
+  form text not null check (form in ('labs','faculty')),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  answers jsonb not null, history jsonb not null default '[]',
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create unique index if not exists form_entries_one_faculty on public.form_entries (user_id) where form = 'faculty';
+create index if not exists form_entries_form_user on public.form_entries (form, user_id);
+create index if not exists form_entries_form_updated on public.form_entries (form, updated_at desc);
+create table if not exists public.form_edit_requests (
+  id uuid primary key default gen_random_uuid(),
+  form text not null check (form in ('labs','faculty')),
+  entry_id uuid not null references public.form_entries(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  reason text not null default '',
+  status text not null default 'pending' check (status in ('pending','approved','rejected','used')),
+  admin_note text not null default '', created_at timestamptz not null default now(),
+  decided_at timestamptz, decided_by uuid references auth.users(id), used_at timestamptz
+);
+create unique index if not exists form_edit_one_open_per_entry on public.form_edit_requests (entry_id) where status in ('pending','approved');
+create index if not exists form_edit_status_created on public.form_edit_requests (form, status, created_at desc);
+create table if not exists public.form_settings (
+  form text primary key check (form in ('labs','faculty')),
+  state text not null default 'open' check (state in ('open','closed')),
+  close_at text not null default '', message text not null default '', updated_at timestamptz not null default now()
+);
+insert into public.form_settings (form) values ('labs'), ('faculty') on conflict (form) do nothing;
+alter table public.form_entries enable row level security;
+alter table public.form_edit_requests enable row level security;
+alter table public.form_settings enable row level security;
