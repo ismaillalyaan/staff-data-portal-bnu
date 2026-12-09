@@ -68,9 +68,12 @@ async function route() {
     renderHome(app); return;
   }
   if (!DEF) { app.innerHTML = '<div class="container"><p class="lead" style="text-align:center;padding:70px 0">تعذر تحميل الاستمارة. حدّث الصفحة.</p></div>'; return; }
-  if (h === "admin") {
-    app.innerHTML = '<div class="container"><p class="lead" style="text-align:center;padding:70px 0">جارٍ التحميل…</p></div>';
-    await loadAdmin(); if (my !== seq) return; renderAdminPage(app); return;
+  if (h === "admin" || h.indexOf("admin/") === 0) {
+    if (!ADM.d) {
+      app.innerHTML = '<div class="adm-load"><span class="spin"></span><p>جارٍ تحميل لوحة الإدارة…</p></div>';
+      await loadAdmin(); if (my !== seq) return;
+    }
+    renderAdminPage(app); return;
   }
   const em = /^edit\/([0-9a-f-]{36})$/i.exec(h);
   if ((h === "form" || em) && USER && MINE) {

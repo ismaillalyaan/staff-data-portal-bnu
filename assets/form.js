@@ -174,6 +174,19 @@ function renderFormPage(box, entryId) {
     ALL.forEach(q => {
       const w = qEl(q);
       if (q.show) { const p = byKey(q.show.q), v = val(p); w.hidden = !(visible(p) && (Array.isArray(v) ? v.some(x => q.show.in.includes(x)) : q.show.in.includes(v))); }
+      if (q.filterBy && q.type === "select") {
+        const pv = val(byKey(q.filterBy)), sel = form.querySelector(`select[name="q${q.id}"]`);
+        if (sel) {
+          const curVal = sel.value, prefix = pv ? pv + " - " : "";
+          const list = prefix ? (q.opts || []).filter(x => x.startsWith(prefix) || !x.includes(" - ")) : (q.opts || []);
+          const key = list.join("\n");
+          if (sel.dataset.fk !== key) {
+            sel.dataset.fk = key;
+            sel.innerHTML = `<option value="">اختر…</option>` + list.map(x => `<option>${esc(x)}</option>`).join("");
+            sel.value = list.includes(curVal) ? curVal : "";
+          }
+        }
+      }
       const ot = form.querySelector(`[name="q${q.id}_other"]`);
       if (ot) { const c = form.querySelector(`[name="q${q.id}"][value="أخرى"]`); ot.hidden = !(c && c.checked); }
       if (q.type === "multiselect") { const v = val(q); w.querySelector("summary").textContent = v.length ? v.join("، ") : "اختر من القائمة…"; }

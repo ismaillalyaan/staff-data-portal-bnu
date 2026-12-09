@@ -8,6 +8,11 @@ const S = require("./_sb.js");
 
 const DEFS = { labs: require("./formdefs/labs.json"), faculty: require("./formdefs/faculty.json") };
 const FORMS = Object.keys(DEFS);
+const COLLEGES = [
+  "كلية الطب البشري", "كلية طب الأسنان", "كلية العلاج الطبيعي", "كلية الطب البيطري", "كلية الهندسة",
+  "كلية علوم الحاسب", "كلية الاقتصاد وإدارة الأعمال", "كلية الفنون البصرية والتصميم", "كلية علوم الطاقة",
+  "كلية تكنولوجيا العلوم الصحية التطبيقية"
+];
 const UUID = /^[0-9a-f-]{36}$/i;
 const enc = encodeURIComponent;
 const MAX_BODY = 100 * 1024;
@@ -183,34 +188,97 @@ async function getOverview(req, res) {
   return L.send(res, 200, out);
 }
 
-// Admin view of one form: entries and requests limited to the admin's colleges.
-async function getAdmin(req, res, form, me) {
-  const def = DEFS[form], ck = def.collegeKey;
-  const PAGE = 1000, rows = [];
-  for (let off = 0; off < 5000; off += PAGE) {
-    const r = await S.db("form_entries?form=eq." + form + "&select=id,user_id,answers,created_at,updated_at&order=created_at.asc&limit=" + PAGE + "&offset=" + off);
-    if (!r.ok) return L.send(res, 502, { ok: false });
-    rows.push(...r.j);
-    if (r.j.length < PAGE) break;
+async function allRows(table, sel, order, filter) {
+  const out = [];
+  for (let off = 0; off < 5000; off += 1000) {
+    const r = await S.db(table + "?" + (filter ? filter + "&" : "") + "select=" + sel + "&order=" + order + "&limit=1000&offset=" + off);
+    if (!r.ok) throw new Error(table + " read failed");
+    out.push(...r.j);
+    if (r.j.length < 1000) break;
   }
-  const mine = rows.filter(x => L.inScope(me, (x.answers || {})[ck] || ""));
+  return out;
+}
+async function listAdmins() {
+  const r = await S.db("admins?select=user_id,role,permissions,colleges,form,created_at&order=created_at.asc");
+  if (!r.ok) throw new Error("admins read failed");
   const people = {};
-  for (const p of await chunked("profiles", "id", mine.map(x => x.user_id), "id,full_name,email")) people[p.id] = p;
-  const entries = mine.map(x => ({ id: x.id, userId: x.user_id, name: (people[x.user_id] || {}).full_name || "—", email: (people[x.user_id] || {}).email || "", a: x.answers || {}, createdAt: x.created_at, updatedAt: x.updated_at }));
+  for (const p of await chunked("profiles", "id", r.j.map(x => x.user_id), "id,full_name,email")) people[p.id] = p;
+  return r.j.map(x => ({
+    id: x.user_id, role: x.role, createdAt: x.created_at, form: x.role === "owner" ? "all" : (L.FORM_KEYS.includes(x.form) ? x.form : "staff"),
+    permissions: x.role === "owner" ? L.PERMS.slice() : (x.permissions || []),
+    colleges: x.role === "owner" || !Array.isArray(x.colleges) ? null : x.colleges,
+    name: (people[x.user_id] || {}).full_name || "—", email: (people[x.user_id] || {}).email || ""
+  }));
+}
+function readGrant(b) {
+  if (!Array.isArray(b.permissions) || b.permissions.length > 20) return null;
+  const permissions = [...new Set(b.permissions.map(String))];
+  if (!permissions.every(p => L.PERMS.includes(p))) return null;
+  let colleges = null;
+  if (b.allColleges === false) {
+    if (!Array.isArray(b.colleges) || !b.colleges.length || b.colleges.length > COLLEGES.length) return null;
+    colleges = [...new Set(b.colleges.map(String))];
+    if (!colleges.every(c => COLLEGES.includes(c))) return null;
+  }
+  const tf = b.targetForm != null ? b.targetForm : b.form;
+  const form = L.FORM_KEYS.includes(tf) ? tf : "staff";
+  return { permissions, colleges, form };
+}
+
+// Admin view of one form: entries, people, requests, settings, and (for owner) admins.
+async function getAdmin(req, res, form, me) {
+  const def = DEFS[form], ck = def.collegeKey, owner = me.role === "owner";
+  const needEntries = L.can(me, "data") || L.can(me, "requests");
+  const rows = needEntries ? await allRows("form_entries", "id,user_id,answers,created_at,updated_at", "created_at.asc", "form=eq." + form) : [];
+  const mine = rows.filter(x => L.inScope(me, (x.answers || {})[ck] || ""));
+  const pmap = {};
+  for (const p of await chunked("profiles", "id", mine.map(x => x.user_id), "id,full_name,email")) pmap[p.id] = p;
+  const allEntries = mine.map(x => ({ id: x.id, userId: x.user_id, name: (pmap[x.user_id] || {}).full_name || "—", email: (pmap[x.user_id] || {}).email || "", a: x.answers || {}, createdAt: x.created_at, updatedAt: x.updated_at }));
+
   let requests = [];
   if (L.can(me, "requests")) {
     const rr = await S.db("form_edit_requests?form=eq." + form + "&select=id,entry_id,user_id,reason,status,admin_note,created_at,decided_at,used_at&order=created_at.desc&limit=300");
     if (!rr.ok) return L.send(res, 502, { ok: false });
-    const byId = Object.fromEntries(entries.map(e => [e.id, e]));
+    const byId = Object.fromEntries(allEntries.map(e => [e.id, e]));
     requests = rr.j.filter(x => byId[x.entry_id]).map(x => Object.assign(reqView(x), { entry: x.entry_id, name: byId[x.entry_id].name, email: byId[x.entry_id].email, title: String(byId[x.entry_id].a[def.entryNameKey] || ""), college: byId[x.entry_id].a[ck] || "" }));
   }
-  let st = { state: "open", closeAt: "", message: DEFAULT_CLOSED };
-  try { st = await readSettings(form); } catch (e) { /* keep */ }
-  const p = await profile(me.uid);
+
+  let people = [];
+  if (L.can(me, "data")) {
+    const [profiles, reqRows, admRows] = await Promise.all([
+      allRows("profiles", "id,full_name,email,nid_last4,created_at", "created_at.desc"),
+      allRows("form_edit_requests", "user_id,status,created_at", "created_at.desc", "form=eq." + form),
+      allRows("admins", "user_id,role", "created_at.asc")
+    ]);
+    const em = {}, qm = {}, am = {};
+    for (const e of mine) (em[e.user_id] = em[e.user_id] || []).push(e);
+    for (const x of reqRows) if (!qm[x.user_id]) qm[x.user_id] = x.status;
+    for (const x of admRows) am[x.user_id] = x.role;
+    for (const pr of profiles) {
+      const es = em[pr.id] || [], latest = es.length ? es[es.length - 1] : null;
+      const college = latest ? ((latest.answers || {})[ck] || "") : "";
+      if (me.colleges && !es.length) continue;
+      people.push({
+        id: pr.id, name: pr.full_name || "", email: pr.email || "", last4: pr.nid_last4 || "", createdAt: pr.created_at,
+        submitted: es.length > 0, count: es.length, college,
+        submittedAt: es.length ? es[0].created_at : null, updatedAt: latest ? latest.updated_at : null,
+        request: qm[pr.id] || "", role: am[pr.id] || ""
+      });
+    }
+  }
+
+  let settings = null;
+  if (L.can(me, "settings")) {
+    let st = { state: "open", closeAt: "", message: DEFAULT_CLOSED };
+    try { st = await readSettings(form); } catch (e) { /* keep */ }
+    settings = { state: st.state, closeAtLocal: L.isoToCairo(st.closeAt), message: st.message, open: L.isOpen(st) };
+  }
+  const [admins, p] = await Promise.all([owner ? listAdmins() : [], profile(me.uid)]);
   return L.send(res, 200, {
-    ok: true, def, entries, requests,
-    settings: { state: st.state, closeAtLocal: L.isoToCairo(st.closeAt), message: st.message, open: L.isOpen(st) },
-    me: { id: me.uid, role: me.role, name: p ? p.full_name : "", permissions: me.permissions, colleges: me.colleges }
+    ok: true, def, colleges: COLLEGES,
+    entries: L.can(me, "data") ? allEntries : [],
+    people, requests, settings, admins,
+    me: { id: me.uid, role: me.role, name: p ? p.full_name : "", email: p ? p.email : "", permissions: me.permissions, colleges: me.colleges, form: me.form }
   });
 }
 
@@ -293,10 +361,168 @@ async function scopedEntry(me, form, id) {
   return L.inScope(me, (r.j[0].answers || {})[DEFS[form].collegeKey] || "") ? r.j[0] : null;
 }
 async function adminAct(req, res, b, me) {
-  const form = b.form, act = String(b.action);
-  const need = { form_settings: "settings", form_decide: "requests", form_grant: "requests", form_delete: "requests" }[act];
-  if (!L.can(me, need)) return L.send(res, 403, { ok: false, error: "forbidden" });
+  const form = b.form, act = String(b.action), owner = me.role === "owner", ck = DEFS[form].collegeKey;
   const now = new Date().toISOString();
+
+  /* ---- owner-only admin management ---- */
+  if (act === "form_addadmin") {
+    if (!owner) return L.send(res, 403, { ok: false });
+    const email = S.normEmail(b.email);
+    if (!S.validEmail(email)) return L.send(res, 400, { ok: false, error: "bad_email" });
+    const grant = readGrant(b);
+    if (!grant) return L.send(res, 400, { ok: false, error: "bad_grant" });
+    const p = await S.db("profiles?email=eq." + enc(email) + "&select=id&limit=1");
+    if (!p.ok) return L.send(res, 502, { ok: false });
+    if (!p.j[0]) return L.send(res, 404, { ok: false, error: "not_found" });
+    const ex = await S.db("admins?user_id=eq." + enc(p.j[0].id) + "&select=user_id&limit=1");
+    if (!ex.ok) return L.send(res, 502, { ok: false });
+    if (ex.j[0]) return L.send(res, 409, { ok: false, error: "already_admin" });
+    const ins = await S.db("admins", { method: "POST", headers: { Prefer: "return=minimal" }, body: { user_id: p.j[0].id, role: "admin", permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    if (!ins.ok) return L.send(res, 502, { ok: false });
+    await L.logEvent(req, { uid: me.uid, action: "admin_add", target: p.j[0].id, targetEmail: email, detail: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    return L.send(res, 200, { ok: true, admins: await listAdmins() });
+  }
+  if (act === "form_updateadmin") {
+    if (!owner) return L.send(res, 403, { ok: false });
+    const id = String(b.id || "");
+    if (!UUID.test(id)) return L.send(res, 400, { ok: false });
+    const grant = readGrant(b);
+    if (!grant) return L.send(res, 400, { ok: false, error: "bad_grant" });
+    const u = await S.db("admins?user_id=eq." + enc(id) + "&role=eq.admin&select=user_id", { method: "PATCH", headers: { Prefer: "return=representation" }, body: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    if (!u.ok) return L.send(res, 502, { ok: false });
+    if (!Array.isArray(u.j) || !u.j.length) return L.send(res, 404, { ok: false, error: "not_found" });
+    await L.logEvent(req, { uid: me.uid, action: "admin_update", target: id, detail: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    return L.send(res, 200, { ok: true, admins: await listAdmins() });
+  }
+  if (act === "form_removeadmin") {
+    if (!owner) return L.send(res, 403, { ok: false });
+    const id = String(b.id || "");
+    if (!UUID.test(id)) return L.send(res, 400, { ok: false });
+    if (id === me.uid) return L.send(res, 400, { ok: false, error: "self" });
+    const d = await S.db("admins?user_id=eq." + enc(id) + "&role=eq.admin", { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    if (!d.ok) return L.send(res, 502, { ok: false });
+    await L.logEvent(req, { uid: me.uid, action: "admin_remove", target: id });
+    return L.send(res, 200, { ok: true, admins: await listAdmins() });
+  }
+
+  /* ---- activity logs (owner only) ---- */
+  if (act === "form_logs") {
+    if (!owner) return L.send(res, 403, { ok: false, error: "forbidden" });
+    const cats = {
+      accounts: ["signup", "login", "login_failed", "logout", "profile_update"],
+      form: ["form_ack", "form_submit", "form_edit"],
+      requests: ["edit_request", "edit_cancel", "edit_decide"],
+      admin: ["user_view", "person_act", "admin_login", "admin_login_failed", "admin_logout", "settings_update", "admin_add", "admin_update", "admin_remove", "password_reset"]
+    };
+    const PAGE = 100;
+    let path = "activity_logs?select=id,created_at,actor_id,actor_email,action,target_id,target_email,detail,ip&order=id.desc&limit=" + (PAGE + 1);
+    if (cats[b.category]) path += "&action=in.(" + cats[b.category].join(",") + ")";
+    const q = String(b.q || "").replace(/[^\p{L}\p{N}@._+-]/gu, "").slice(0, 60);
+    if (q) path += "&or=(actor_email.ilike.*" + enc(q) + "*,target_email.ilike.*" + enc(q) + "*)";
+    if (/^\d{1,15}$/.test(String(b.before || ""))) path += "&id=lt." + b.before;
+    const r = await S.db(path);
+    if (!r.ok) return L.send(res, 200, { ok: false, error: "no_table" });
+    const more = r.j.length > PAGE, rows = r.j.slice(0, PAGE);
+    const pmap = {};
+    for (const pr of await chunked("profiles", "id", rows.flatMap(x => [x.actor_id, x.target_id]).filter(Boolean), "id,full_name,email")) pmap[pr.id] = pr;
+    const nm = (id, email) => ({ name: (pmap[id] || {}).full_name || "", email: (pmap[id] || {}).email || email || "" });
+    return L.send(res, 200, {
+      ok: true, more,
+      logs: rows.map(x => ({ id: x.id, at: x.created_at, action: x.action, actor: nm(x.actor_id, x.actor_email), target: x.target_id || x.target_email ? nm(x.target_id, x.target_email) : null, detail: x.detail || {}, ip: x.ip || "" }))
+    });
+  }
+
+  /* ---- reset user password ---- */
+  if (act === "form_resetpw") {
+    if (!L.can(me, "passwords")) return L.send(res, 403, { ok: false, error: "forbidden" });
+    const email = S.normEmail(b.email);
+    if (!S.validEmail(email)) return L.send(res, 400, { ok: false, error: "bad_email" });
+    if (!S.validPassword(b.password)) return L.send(res, 400, { ok: false, error: "bad_password" });
+    const p = await S.db("profiles?email=eq." + enc(email) + "&select=id&limit=1");
+    if (!p.ok) return L.send(res, 502, { ok: false });
+    if (!p.j || !p.j[0]) return L.send(res, 404, { ok: false, error: "not_found" });
+    const target = p.j[0].id;
+    if (me.colleges) {
+      const er = await S.db("form_entries?form=eq." + form + "&user_id=eq." + enc(target) + "&select=answers&limit=50");
+      if (!er.ok) return L.send(res, 502, { ok: false });
+      if (!er.j.some(x => L.inScope(me, (x.answers || {})[ck] || ""))) return L.send(res, 404, { ok: false, error: "not_found" });
+    }
+    const t = await S.db("admins?user_id=eq." + enc(target) + "&select=role&limit=1");
+    if (!t.ok) return L.send(res, 502, { ok: false });
+    if (t.j[0] && target !== me.uid && !(owner && t.j[0].role !== "owner")) return L.send(res, 403, { ok: false, error: "protected" });
+    const u = await S.admin("/users/" + enc(target), { method: "PUT", body: { password: b.password } });
+    if (!u.ok) return L.send(res, 502, { ok: false });
+    await L.logEvent(req, { uid: me.uid, action: "password_reset", target, targetEmail: email, detail: { form } });
+    return L.send(res, 200, { ok: true });
+  }
+
+  /* ---- one person in full ---- */
+  if (act === "form_person") {
+    if (!L.can(me, "data")) return L.send(res, 403, { ok: false, error: "forbidden" });
+    const uid = String(b.id || "");
+    if (!UUID.test(uid)) return L.send(res, 400, { ok: false });
+    const [pr, er, qr, ar] = await Promise.all([
+      S.db("profiles?id=eq." + enc(uid) + "&select=id,full_name,email,nid_last4,nid_enc,created_at&limit=1"),
+      S.db("form_entries?form=eq." + form + "&user_id=eq." + enc(uid) + "&select=id,answers,history,created_at,updated_at&order=created_at.asc&limit=100"),
+      S.db("form_edit_requests?form=eq." + form + "&user_id=eq." + enc(uid) + "&select=id,entry_id,reason,status,admin_note,created_at,decided_at,used_at&order=created_at.desc&limit=100"),
+      S.db("admins?user_id=eq." + enc(uid) + "&select=role&limit=1")
+    ]);
+    if (!pr.ok || !er.ok || !qr.ok || !ar.ok) return L.send(res, 502, { ok: false });
+    const p = pr.j[0];
+    const entries = er.j.filter(x => L.inScope(me, (x.answers || {})[ck] || "")).map(x => ({
+      id: x.id, answers: x.answers || {}, history: Array.isArray(x.history) ? x.history : [], createdAt: x.created_at, updatedAt: x.updated_at
+    }));
+    if (!p || (me.colleges && !entries.length)) return L.send(res, 404, { ok: false, error: "not_found" });
+    let nid = "";
+    try { nid = p.nid_enc ? S.nidDec(p.nid_enc) || "" : ""; } catch (e) {}
+    await L.logEvent(req, { uid: me.uid, action: "user_view", target: p.id, targetEmail: p.email, detail: { form } });
+    const eids = new Set(entries.map(x => x.id));
+    return L.send(res, 200, {
+      ok: true,
+      person: { id: p.id, name: p.full_name || "", email: p.email || "", nid, last4: p.nid_last4 || "", createdAt: p.created_at, role: (ar.j[0] || {}).role || "" },
+      entries,
+      requests: qr.j.filter(x => eids.has(x.entry_id)).map(x => Object.assign(reqView(x), { entry: x.entry_id }))
+    });
+  }
+
+  /* ---- edit person name / national ID ---- */
+  if (act === "form_person_act") {
+    const uid = String(b.id || ""), sub = String(b.act || "");
+    if (!UUID.test(uid) || !["edit_name", "edit_nid"].includes(sub)) return L.send(res, 400, { ok: false });
+    if (!L.can(me, "data")) return L.send(res, 403, { ok: false, error: "forbidden" });
+    const [pr, er, ar] = await Promise.all([
+      S.db("profiles?id=eq." + enc(uid) + "&select=id,full_name,email&limit=1"),
+      S.db("form_entries?form=eq." + form + "&user_id=eq." + enc(uid) + "&select=id,answers&limit=50"),
+      S.db("admins?user_id=eq." + enc(uid) + "&select=role&limit=1")
+    ]);
+    if (!pr.ok || !er.ok || !ar.ok) return L.send(res, 502, { ok: false });
+    const p = pr.j[0];
+    if (!p) return L.send(res, 404, { ok: false, error: "not_found" });
+    if (me.colleges && !er.j.some(x => L.inScope(me, (x.answers || {})[ck] || ""))) return L.send(res, 404, { ok: false, error: "not_found" });
+    if (ar.j[0] && !owner) return L.send(res, 403, { ok: false, error: "forbidden" });
+    if (sub === "edit_name") {
+      const name = S.cleanName(b.name);
+      if (!S.validName(name)) return L.send(res, 400, { ok: false, error: "name" });
+      const u = await S.db("profiles?id=eq." + enc(uid), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: { full_name: name } });
+      if (!u.ok) return L.send(res, 502, { ok: false });
+      await L.logEvent(req, { uid: me.uid, action: "person_act", target: uid, targetEmail: p.email, detail: { act: sub, form, from: p.full_name, to: name } });
+    } else {
+      const nid = S.EN(b.nid).replace(/\s/g, "");
+      if (!S.validNid(nid)) return L.send(res, 400, { ok: false, error: "nid" });
+      const hash = S.nidHash(nid);
+      const dup = await S.db("profiles?nid_hash=eq." + hash + "&id=neq." + enc(uid) + "&select=id&limit=1");
+      if (!dup.ok) return L.send(res, 502, { ok: false });
+      if (dup.j.length) return L.send(res, 409, { ok: false, error: "nid_exists" });
+      const u = await S.db("profiles?id=eq." + enc(uid), { method: "PATCH", headers: { Prefer: "return=minimal" }, body: { nid_hash: hash, nid_enc: S.nidEnc(nid), nid_last4: nid.slice(-4) } });
+      if (!u.ok) return L.send(res, u.status === 409 ? 409 : 502, { ok: false, error: u.status === 409 ? "nid_exists" : undefined });
+      await L.logEvent(req, { uid: me.uid, action: "person_act", target: uid, targetEmail: p.email, detail: { act: sub, form, last4: nid.slice(-4) } });
+    }
+    return L.send(res, 200, { ok: true });
+  }
+
+  const need = { form_settings: "settings", form_decide: "requests", form_grant: "requests", form_delete: "requests" }[act];
+  if (!need) return L.send(res, 400, { ok: false });
+  if (!L.can(me, need)) return L.send(res, 403, { ok: false, error: "forbidden" });
 
   if (act === "form_settings") {
     const state = b.state === "closed" ? "closed" : b.state === "open" ? "open" : null;
@@ -369,7 +595,6 @@ module.exports = async (req, res) => {
         const me = await L.adminOf(req);
         if (!me) return L.send(res, 401, { ok: false });
         if (!L.canForm(me, form)) return L.send(res, 403, { ok: false, error: "forbidden_form", form: me.form });
-        if (!L.can(me, "data")) return L.send(res, 403, { ok: false, error: "forbidden" });
         return await getAdmin(req, res, form, me);
       }
       return L.send(res, 400, { ok: false });
