@@ -1,6 +1,6 @@
 "use strict";
 /* Admin console for the labs / faculty forms: overview, records (search, filter, CSV, actions), edit requests, open/close. */
-const ADM = { d: null, tab: "over", q: "", col: "", open: "", err: "" };
+const ADM = { d: null, tab: "over", q: "", col: "", open: "", err: "", own: "" };
 
 async function post(body) {
   const r = await api("/api/forms", Object.assign({ form: FORM }, body));
@@ -10,6 +10,7 @@ async function post(body) {
 async function loadAdmin() {
   const r = await api("/api/forms?action=admin&form=" + FORM);
   if (r.status === 200 && r.j && r.j.ok) { ADM.d = r.j; ADM.err = ""; }
+  else if (r.status === 403 && r.j && r.j.error === "forbidden_form") { ADM.d = null; ADM.err = "forbidden"; ADM.own = r.j.form || ""; }
   else { ADM.d = null; ADM.err = r.status === 403 ? "لا تملك صلاحية عرض البيانات." : r.status === 401 ? "login" : "تعذر تحميل البيانات."; }
 }
 const has = p => !!(ADM.d && ADM.d.me.permissions.includes(p));
@@ -19,7 +20,7 @@ function download(name, type, content) {
 function csvOf(def, list) {
   const qs = allQs(def), Q = s => { s = String(s); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
   const head = ["الاسم", "البريد", "تاريخ الإرسال", "آخر تحديث", ...qs.map(q => q.label)];
-  const rows = list.map(e => [e.name, e.email, fmtDate(e.createdAt), fmtDate(e.updatedAt), ...qs.map(q => { const v = e.a[q.id]; return v == null ? "" : Array.isArray(v) ? v.join(" | ") : v; })]);
+  const rows = list.map(e => [e.name, e.email, fmtDate(e.createdAt), fmtDate(e.updatedAt), ...qs.map(q => { const v = e.a[q.id]; return v == null ? "" : fmtVal(q, v).replace(/\n/g, " | "); })]);
   return "﻿" + [head, ...rows].map(r => r.map(Q).join(",")).join("\n");
 }
 const entryTitle = e => String(e.a[ADM.d.def.entryNameKey] || e.name || "—");
@@ -33,21 +34,92 @@ function tally(entries, id) {
   entries.forEach(e => { const v = e.a[id]; (Array.isArray(v) ? v : v ? [v] : []).forEach(x => { x = String(x).startsWith("أخرى:") ? "أخرى" : x; m.set(x, (m.get(x) || 0) + 1); }); });
   return [...m.entries()].sort((a, b) => b[1] - a[1]);
 }
-function bars(rows, base) {
-  if (!rows.length) return '<div class="none">لا توجد بيانات.</div>';
-  const mx = Math.max(...rows.map(r => r[1]), 1);
-  return '<div class="hb">' + rows.map(r => `<div class="hb-r"><span class="hb-l">${esc(CSHORT(r[0]))}</span><span class="hb-t"><i style="width:${Math.round(r[1] / mx * 100)}%"></i></span><b>${r[1]}</b></div>`).join("") + "</div>";
+/* ---------- analytics helpers (same look as the staff dashboard) ---------- */
+const P = x => Math.round(x * 100) + "%";
+const N1 = x => (Math.round(x * 10) / 10).toString();
+const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
+function hbars(ent, base, max = 10) {
+  ent = ent.slice(0, max); if (!ent.length) return '<div class="none">لا توجد بيانات كافية.</div>';
+  const top = ent[0][1] || 1;
+  return "<div>" + ent.map(([l, n], i) => `<div class="hr" title="${esc(l)}: ${n}"><div class="hh"><span class="hl">${esc(l)}</span><span class="hv"><b>${n}</b>${base ? `<em>${Math.round(n / base * 100)}%</em>` : ""}</span></div><span class="ht"><i class="${i === 0 ? "top" : ""}" style="width:${Math.max(2, n / top * 100)}%"></i></span></div>`).join("") + "</div>";
+}
+function donut(ent) {
+  const tot = ent.reduce((s, e) => s + e[1], 0); if (!tot) return '<div class="none">لا توجد بيانات كافية.</div>';
+  const R = 46, C = 2 * Math.PI * R; let off = 0;
+  const arcs = ent.map(([l, n], i) => { const len = n / tot * C; const x = `<circle r="${R}" cx="60" cy="60" fill="none" stroke="var(--c${i % 6 + 1})" stroke-width="16" stroke-dasharray="${Math.max(0, len - 1.6)} ${C - len + 1.6}" stroke-dashoffset="${-off}" transform="rotate(-90 60 60)"><title>${esc(l)}: ${n}</title></circle>`; off += len; return x; }).join("");
+  return `<div class="dn"><svg viewBox="0 0 120 120" role="img" aria-label="رسم دائري">${arcs}<text x="60" y="58" text-anchor="middle" font-size="20" font-weight="600">${tot}</text><text x="60" y="74" text-anchor="middle" font-size="8" style="fill:var(--muted)">إجابة</text></svg>
+  <ul class="leg">${ent.map(([l, n], i) => `<li><i style="background:var(--c${i % 6 + 1})"></i>${esc(l)}<span class="hv"><b>${n}</b><em>${P(n / tot)}</em></span></li>`).join("")}</ul></div>`;
+}
+function cols(ent) {
+  if (!ent.length) return '<div class="none">لا توجد بيانات كافية.</div>';
+  const max = Math.max(1, ...ent.map(e => e[1])), top = ent.reduce((b, e, i) => e[1] > ent[b][1] ? i : b, 0);
+  return `<div class="cols">${ent.map(([l, n], i) => `<div class="col" title="${esc(l)}: ${n}"><b>${n}</b><i class="${i === top && n > 0 ? "top" : ""}" style="height:${n / max * 82}%"></i></div>`).join("")}</div><div class="collab">${ent.map(e => `<span>${esc(e[0])}</span>`).join("")}</div>`;
+}
+const fig = (t, s, body, cls = "") => `<figure class="fig ${cls}" style="margin:0"><h3>${t}</h3><p class="sub">${s}</p>${body}</figure>`;
+const sh = t => `<div class="sh"><h2>${t}</h2></div>`;
+const scoped = () => ADM.col ? ADM.d.entries.filter(e => entryCollege(e) === ADM.col) : ADM.d.entries;
+// numeric value of the form's headline metric (a "repeat" answer stores {n,items}; older answers are plain numbers)
+function metricOf(e) { const m = ADM.d.def.metric; if (!m) return null; const v = e.a[m.id]; const n = v && typeof v === "object" ? +v.n : +v; return isFinite(n) && v != null && v !== "" ? n : null; }
+function tallyEnt(en, q) {
+  const rows = tally(en, q.id); if (q.opts && q.opts.length) { const o = q.opts.map(x => String(x)); rows.sort((a, b) => (o.indexOf(a[0]) < 0 ? 99 : o.indexOf(a[0])) - (o.indexOf(b[0]) < 0 ? 99 : o.indexOf(b[0])) || b[1] - a[1]); }
+  return rows;
+}
+const isSingle = q => q.type === "select" || q.type === "radio";
+function questionFig(en, q) {
+  const rows = tally(en, q.id), answered = en.filter(e => e.a[q.id] != null && e.a[q.id] !== "" && !(Array.isArray(e.a[q.id]) && !e.a[q.id].length)).length;
+  const sub = isSingle(q) ? "اختيار واحد · " + answered + " إجابة" : "يمكن اختيار أكثر من إجابة · " + answered + " مجيب";
+  const body = isSingle(q) && rows.length <= 6 ? donut(rows) : hbars(rows, answered, 10);
+  return fig(esc(q.label), sub, body, isSingle(q) && rows.length <= 6 ? "" : "wide");
+}
+function insightsList(en) {
+  const d = ADM.d, out = [], n = en.length, unit = d.def.multi ? "معمل" : "استمارة";
+  const col = tally(en, d.def.collegeKey)[0];
+  if (col && !ADM.col) out.push(`الكلية الأكثر تمثيلًا هي <b>${esc(col[0])}</b> بـ ${col[1]} ${unit} (${P(col[1] / n)}).`);
+  (d.def.groups || []).forEach(g => g.ids.forEach(id => {
+    const q = qById(d.def, id); if (!q || !q.opts || out.length >= 7) return;
+    const r = tally(en, id)[0]; if (!r) return;
+    const base = en.filter(e => e.a[id] != null && e.a[id] !== "" && !(Array.isArray(e.a[id]) && !e.a[id].length)).length || 1;
+    if (isSingle(q) || r[1] / base >= 0.4) out.push(`${esc(q.label.replace(/[؟?]\s*$/, ""))}: الأعلى <b>${esc(r[0])}</b> (${P(r[1] / base)}).`);
+  }));
+  const m = d.def.metric, vals = en.map(metricOf).filter(v => v != null);
+  if (m && vals.length) out.push(`<b>${vals.reduce((s, x) => s + x, 0)}</b> ${esc(m.unit || "")} إجمالًا، بمتوسط <b>${N1(mean(vals))}</b> لكل عضو، و${P(vals.filter(v => v === 0).length / vals.length)} لم يسجّلوا أي ${esc(m.unit || "")}.`);
+  return out.slice(0, 8);
+}
+function metricBlock(en) {
+  const m = ADM.d.def.metric; if (!m) return "";
+  const vals = en.map(metricOf).filter(v => v != null); if (!vals.length) return "";
+  const tot = vals.reduce((s, x) => s + x, 0), bk = [["0", v => v === 0], ["1–2", v => v >= 1 && v <= 2], ["3–5", v => v >= 3 && v <= 5], ["6–10", v => v >= 6 && v <= 10], ["أكثر من 10", v => v > 10]];
+  const dist = bk.map(([l, f]) => [l, vals.filter(f).length]);
+  const byCol = [...new Set(en.map(entryCollege).filter(Boolean))].map(c => { const v = en.filter(e => entryCollege(e) === c).map(metricOf).filter(x => x != null); return [c, v.length, v.reduce((s, x) => s + x, 0)]; }).filter(r => r[1]).sort((a, b) => b[2] - a[2]);
+  const rows = byCol.map(([c, k, t]) => `<tr><td>${esc(CSHORT(c))}</td><td class="num">${k}</td><td class="num">${t}</td><td class="num">${N1(t / k)}</td></tr>`).join("");
+  return sh(esc(m.label)) + `<div class="kpis"><div class="kpi"><b>${tot}</b><span>إجمالي ${esc(m.unit || "")}</span></div><div class="kpi"><b>${N1(mean(vals))}</b><span>المتوسط لكل عضو</span></div><div class="kpi"><b>${Math.max(...vals)}</b><span>أعلى رقم لعضو واحد</span></div><div class="kpi"><b>${P(vals.filter(v => v > 0).length / vals.length)}</b><span>لديهم إنتاج</span></div></div>
+   <div class="grid2" style="margin-top:20px">${fig("توزيع الأعضاء حسب العدد", "عدد الأعضاء في كل فئة", cols(dist))}${ADM.col ? "" : fig("حسب الكلية", "عدد الأعضاء والإجمالي والمتوسط", `<div class="tbl-wrap"><table class="tbl"><thead><tr><th>الكلية</th><th>الأعضاء</th><th>الإجمالي</th><th>المتوسط</th></tr></thead><tbody>${rows}</tbody></table></div>`)}</div>`;
+}
+function timeline(en) {
+  const m = new Map(); en.forEach(e => { const k = String(e.createdAt || "").slice(0, 10); if (k) m.set(k, (m.get(k) || 0) + 1); });
+  const ent = [...m.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1).slice(-14).map(([k, v]) => [k.slice(8) + "/" + k.slice(5, 7), v]);
+  return ent.length > 1 ? fig("الإرسال عبر الزمن", "عدد الاستمارات المرسلة يوميًّا (آخر 14 يوم نشاط)", cols(ent), "wide") : "";
 }
 
 /* ---------- views ---------- */
 function admOverview() {
-  const d = ADM.d, en = d.entries, pend = d.requests.filter(x => x.status === "pending").length;
-  const people = new Set(en.map(e => e.userId)).size;
-  const colleges = new Set(en.map(entryCollege).filter(Boolean)).size;
+  const d = ADM.d, all = d.entries, en = scoped(), pend = d.requests.filter(x => x.status === "pending").length;
+  if (!all.length) return `<div class="empty"><h2>لا توجد استجابات بعد</h2><p>ستظهر المؤشرات والرسوم هنا بمجرد إرسال أول استمارة.</p></div>`;
+  const people = new Set(en.map(e => e.userId)).size, cs = tally(all, d.def.collegeKey);
   const kp = (v, l) => `<div class="kpi"><b>${v}</b><span>${l}</span></div>`;
-  const stats = (d.def.stats || []).map(id => { const q = qById(d.def, id); return q ? `<figure class="fig"><h3>${esc(q.label)}</h3>${bars(tally(en, id))}</figure>` : ""; }).join("");
-  return `<div class="kpis">${kp(en.length, d.def.multi ? "معمل مسجّل" : "استمارة مرسلة")}${kp(people, "مستخدم")}${kp(colleges, "كلية")}${has("requests") ? kp(pend, "طلب تعديل معلّق") : ""}</div>
-   <div class="grid2">${stats}</div>`;
+  const tile = (c, n, on) => `<button type="button" class="tile${on ? " on" : ""}" data-col="${esc(c)}"${on ? ' aria-pressed="true"' : ' aria-pressed="false"'}><span class="ti">${c ? "🏛️" : "📈"}</span><b>${esc(c ? CSHORT(c) : "التحليل العام")}</b><small>${n}</small></button>`;
+  const groups = (d.def.groups || []).map(g => {
+    const figs = g.ids.map(id => qById(d.def, id)).filter(Boolean).map(q => questionFig(en, q)).join("");
+    return figs ? sh(esc(g.t)) + `<div class="grid2">${figs}</div>` : "";
+  }).join("");
+  const ins = insightsList(en);
+  return `<div class="adm-tools"><p class="src">${ADM.col ? "التحليل مقتصر على: <b>" + esc(ADM.col) + "</b>" : "التحليل يشمل كل الكليات"}</p><button type="button" class="btn ghost sm" id="prt">طباعة / حفظ PDF</button></div>
+   <div class="tiles">${tile("", all.length, !ADM.col)}${cs.map(([c, n]) => tile(c, n, ADM.col === c)).join("")}</div>
+   <div class="kpis">${kp(en.length, d.def.multi ? "معمل مسجّل" : "استمارة مرسلة")}${kp(people, "مستخدم")}${kp(new Set(en.map(entryCollege).filter(Boolean)).size, "كلية")}${has("requests") ? kp(pend, "طلب تعديل معلّق") : ""}</div>
+   ${ins.length ? sh("قراءة سريعة") + `<ol class="ins">${ins.map(t => `<li>${t}</li>`).join("")}</ol>` : ""}
+   ${metricBlock(en)}
+   ${sh("التوزيع المؤسسي")}<div class="grid2">${ADM.col ? "" : fig("حسب الكلية", "عدد " + (d.def.multi ? "المعامل" : "الاستمارات") + " ونسبتها", hbars(cs, all.length, 12), "wide")}${timeline(en)}</div>
+   ${groups}`;
 }
 function admRecords() {
   const d = ADM.d, list = filtered(), cols = [...new Set(d.entries.map(entryCollege).filter(Boolean))].sort();
@@ -93,6 +165,7 @@ function admSettings() {
 
 function renderAdminPage(box) {
   if (ADM.err === "login") { box.innerHTML = `<section class="band"><div class="container"><h1>لوحة الإدارة</h1></div></section><div class="container"><div class="done-box" style="margin-top:30px"><h2>سجّل الدخول بحساب إداري</h2><p class="lead">لوحة الإدارة متاحة للمسؤولين فقط.</p><a class="btn" href="/#login" id="admLogin">تسجيل الدخول</a></div></div>`; $("#admLogin").onclick = () => { try { sessionStorage.setItem("bnu_back", location.pathname + "#admin"); } catch (e) { /* ignore */ } }; return; }
+  if (ADM.err === "forbidden") { const to = ADM.own === "all" ? "/#admin" : (ADM.own === "staff" ? "/staff/" : "/" + ADM.own + "/") + "#admin"; box.innerHTML = `<section class="band"><div class="container"><h1>لوحة الإدارة</h1></div></section><div class="container"><div class="done-box" style="margin-top:30px"><h2>هذه اللوحة ليست ضمن صلاحياتك</h2><p class="lead">حسابك مُسند إلى استمارة أخرى.</p><a class="btn" href="${to}">فتح لوحتي</a></div></div>`; return; }
   if (!ADM.d) { box.innerHTML = `<section class="band"><div class="container"><h1>لوحة الإدارة</h1></div></section><div class="container"><p class="amsg" style="display:block;margin-top:30px">${esc(ADM.err || "جارٍ التحميل…")}</p></div>`; return; }
   const d = ADM.d, pend = d.requests.filter(x => x.status === "pending").length;
   const tabs = [["over", "نظرة عامة", true], ["rec", "السجلات", true], ["req", "طلبات التعديل" + (pend ? " (" + pend + ")" : ""), has("requests")], ["set", "الفتح والإغلاق", has("settings")]].filter(t => t[2]);
@@ -100,12 +173,16 @@ function renderAdminPage(box) {
   const body = ADM.tab === "over" ? admOverview() : ADM.tab === "rec" ? admRecords() : ADM.tab === "req" ? admRequests() : admSettings();
   const sc = d.me.colleges ? `<div class="adm-note">تظهر لك بيانات الكليات المسموح بها فقط: ${esc(d.me.colleges.map(CSHORT).join("، "))}.</div>` : "";
   box.innerHTML = `<section class="band"><div class="container"><h1>إدارة: ${esc(d.def.title)}</h1></div></section>
-   <div class="container admwrap"><div class="admtabs">${tabs.map(t => `<button type="button" class="${t[0] === ADM.tab ? "on" : ""}" data-tab="${t[0]}">${t[1]}</button>`).join("")}<a href="#" class="admback">← العودة للاستمارة</a></div>${sc}<div id="admBody">${body}</div></div>`;
+   <div class="container admwrap"><div class="admtabs">${tabs.map(t => `<button type="button" class="${t[0] === ADM.tab ? "on" : ""}" data-tab="${t[0]}">${t[1]}</button>`).join("")}<a href="#" class="admback">← العودة للاستمارة</a>${ADM_FORM === "all" ? '<a href="/#admin" class="admback">تبديل الاستمارة</a>' : ""}</div>${sc}<div id="admBody">${body}</div></div>`;
   $$("[data-tab]", box).forEach(b => b.onclick = () => { ADM.tab = b.dataset.tab; renderAdminPage(box); });
   bindAdmin(box);
 }
 function bindAdmin(box) {
   const redraw = async msg => { await loadAdmin(); renderAdminPage(box); if (msg) { const m = $("#dM") || $("#reqM") || $("#sM"); if (m) { m.textContent = msg; m.classList.add("ok"); } } };
+  if (ADM.tab === "over") {
+    $$("[data-col]", box).forEach(b => b.onclick = () => { ADM.col = b.dataset.col; renderAdminPage(box); });
+    const pb = $("#prt"); if (pb) pb.onclick = () => window.print();
+  }
   if (ADM.tab === "rec") {
     $("#aq").oninput = e => { ADM.q = e.target.value; const pos = e.target.selectionStart; renderAdminPage(box); const n = $("#aq"); n.focus(); try { n.setSelectionRange(pos, pos); } catch (x) { /* ignore */ } };
     $("#ac").onchange = e => { ADM.col = e.target.value; renderAdminPage(box); };

@@ -64,11 +64,11 @@ async function me(req, res) {
     request: open ? { reason: open.reason, createdAt: open.created_at, decidedAt: open.decided_at, note: open.admin_note || "" } : null,
     last: last ? { status: last.status, note: last.admin_note || "", decidedAt: last.decided_at } : null
   };
-  const admin = !!(await L.isAdminUser(uid));
+  const ai = await L.adminInfo(uid), admin = !!ai;
   // An admin who is already signed in does not sign in again for the admin panel:
   // the admin cookie is issued from the user session (api/admin.js still re-checks public.admins on every request).
   const extra = admin && L.adminCookieUid(req) !== uid ? { "Set-Cookie": [L.makeCookie(uid, ADMIN_SESSION_SEC)] } : undefined;
-  return L.send(res, 200, { user: pub(p), response, status, edit, admin }, extra);
+  return L.send(res, 200, { user: pub(p), response, status, edit, admin, adminForm: ai ? ai.form : null }, extra);
 }
 
 // User asks for permission to edit a response they already submitted.

@@ -15,17 +15,27 @@ async function loadMineData() {
 }
 const allQs = def => def.sections.flatMap(s => s.qs);
 const qById = (def, id) => allQs(def).find(q => q.id === String(id));
+// one answer as plain text (lines separated by \n); also used by the CSV export
+function fmtVal(q, v) {
+  if (q.type === "group") return v && typeof v === "object" ? q.fields.filter(f => v[f.k]).map(f => f.label + ": " + v[f.k]).join("\n") : String(v || "");
+  if (q.type === "repeat") {
+    if (!v || typeof v !== "object") return String(v || "");
+    return ["العدد: " + v.n].concat((v.items || []).map((it, i) => (i + 1) + ") " + q.fields.map(f => it[f.k]).filter(Boolean).join(" — "))).join("\n");
+  }
+  return Array.isArray(v) ? v.join("\n") : String(v == null ? "" : v);
+}
+const titleHtml = () => `<h1>${esc(DEF.title)}</h1>` + (DEF.subtitle || []).map(x => `<p class="band-sub">${esc(x)}</p>`).join("");
 // the answers as a readable list (only questions the person actually answered)
 function ansHtml(def, a) {
   const rows = allQs(def).filter(q => a[q.id] != null && a[q.id] !== "" && !(Array.isArray(a[q.id]) && !a[q.id].length));
   if (!rows.length) return '<p class="hint">لا توجد إجابات.</p>';
-  return '<dl class="ans">' + rows.map(q => `<div><dt>${esc(q.label)}</dt><dd>${Array.isArray(a[q.id]) ? a[q.id].map(esc).join("<br>") : esc(a[q.id]).replace(/\n/g, "<br>")}</dd></div>`).join("") + "</dl>";
+  return '<dl class="ans">' + rows.map(q => `<div><dt>${esc(q.label)}</dt><dd>${esc(fmtVal(q, a[q.id])).replace(/\n/g, "<br>")}</dd></div>`).join("") + "</dl>";
 }
 
 /* ---------- landing: introduction and my entries ---------- */
 function renderLanding(box) {
   const closed = MINE && !MINE.status.open;
-  const head = `<section class="band"><div class="container"><h1>${esc(DEF.title)}</h1></div></section>`;
+  const head = `<section class="band"><div class="container">${titleHtml()}</div></section>`;
   const intro = `<div class="formwrap"><p class="lead">${esc(DEF.intro)}</p>`;
   if (!USER) {
     box.innerHTML = head + `<div class="container">${intro}<div class="done-box"><h2>سجّل الدخول للبدء</h2><p class="lead">الاستمارة تُحفظ في حسابك. إن كان لديك حساب في أي استمارة أخرى على المنصة فهو نفسه هنا.</p>
@@ -56,7 +66,7 @@ function renderLanding(box) {
   box.innerHTML = head + `<div class="container">${intro}${closedBox}
     <div class="done-box"><h2>${DEF.multi ? "المعامل التي سجّلتها" : "حالة استمارتك"}${DEF.multi && list.length ? ` (${list.length})` : ""}</h2>
     ${list.length ? list.map(entry).join("") : `<p class="lead">${closed ? "لم تُرسل أي استمارة." : "لم تُرسل أي استمارة حتى الآن."}</p>`}
-    <div class="row" style="justify-content:flex-start;margin-top:14px">${addBtn}${IS_ADM ? '<a class="btn ghost" href="#admin">لوحة الإدارة</a>' : ""}</div></div></div></div>`;
+    <div class="row" style="justify-content:flex-start;margin-top:14px">${addBtn}${canAdminForm(FORM) ? '<a class="btn ghost" href="#admin">لوحة الإدارة</a>' : ""}</div></div></div></div>`;
   $$("[data-view]", box).forEach(b => b.onclick = () => { const d = $("#v" + b.dataset.view); d.hidden = !d.hidden; b.textContent = d.hidden ? "عرض الإجابات" : "إخفاء الإجابات"; });
   $$("[data-ask]", box).forEach(b => b.onclick = () => { $("#ask" + b.dataset.ask).hidden = false; b.hidden = true; });
   $$("[data-send]", box).forEach(b => b.onclick = async () => {
@@ -98,7 +108,7 @@ function renderFormPage(box, entryId) {
   const entry = entryId ? MINE.entries.find(e => e.id === entryId) : null;
   const editing = !!entry;
   const secs = DEF.sections;
-  box.innerHTML = `<section class="band"><div class="container"><h1>${esc(DEF.title)}</h1></div></section>
+  box.innerHTML = `<section class="band"><div class="container">${titleHtml()}</div></section>
    <div class="container"><div class="whoami"><span class="wav">${esc(initial(USER.first))}</span><span class="wtx"><b>${esc(USER.name)}</b><small>${esc(USER.email)}</small></span><span class="wst">${editing ? "تعديل استمارة مُرسلة" : (DEF.multi ? "تسجيل معمل جديد" : "استمارة جديدة")}</span></div></div>
    <div class="container"><div class="formwrap" id="formwrap">
     <div class="steps" id="steps"></div><div class="bar"><i id="bar"></i></div>
@@ -123,6 +133,8 @@ function renderFormPage(box, entryId) {
       case "radio": return o.map(x => `<label class="opt"><input type="radio" name="${nm}" value="${esc(x)}"><span>${esc(x)}</span></label>`).join("");
       case "checks": return o.map(x => `<label class="opt"><input type="checkbox" name="${nm}" value="${esc(x)}"><span>${esc(x)}</span></label>`).join("") +
         (o.includes("أخرى") ? `<input type="text" class="other" name="${nm}_other" placeholder="حدد…" hidden>` : "");
+      case "group": return `<div class="grp">${q.fields.map(f => `<div class="sf"><label>${esc(f.label)}</label><input type="text" data-g="${f.k}" maxlength="400"></div>`).join("")}</div>`;
+      case "repeat": return `<div class="sf"><label>${esc(q.countLabel || "العدد")}</label><input type="text" inputmode="numeric" dir="ltr" style="text-align:right;max-width:150px" data-rc autocomplete="off" maxlength="3"></div><div class="rep" data-rep></div>`;
       case "multiselect": return `<details class="dd"><summary>اختر من القائمة…</summary><div class="ddlist">${o.map(x => `<label class="opt"><input type="checkbox" name="${nm}" value="${esc(x)}"><span>${esc(x)}</span></label>`).join("")}</div></details>`;
     }
     return "";
@@ -138,7 +150,16 @@ function renderFormPage(box, entryId) {
   });
   const qEl = q => form.querySelector(`.q[data-q="${q.id}"]`), byKey = k => ALL.find(x => x.id === String(k));
   const names = q => form.querySelectorAll(`[name="q${q.id}"]`);
+  const ORD = ["الأول", "الثاني", "الثالث", "الرابع", "الخامس", "السادس", "السابع", "الثامن", "التاسع", "العاشر"];
+  const readItems = q => [...qEl(q).querySelectorAll("fieldset.repi")].map(fs => { const o = {}; q.fields.forEach(f => { const e = fs.querySelector(`[data-k="${f.k}"]`); o[f.k] = e ? e.value.trim() : ""; }); return o; });
+  function drawItems(q, n, keep) { // n sub-forms (البحث الأول ...), keeping what was already typed
+    const box = qEl(q).querySelector("[data-rep]"); n = Math.max(0, Math.min(q.max || 30, n | 0));
+    box.innerHTML = Array.from({ length: n }, (_, i) => `<fieldset class="repi"><legend>${esc(q.itemLabel || "العنصر")} ${ORD[i] || "رقم " + (i + 1)}</legend>${q.fields.map(f => `<div class="sf"><label>${esc(f.label)}${f.req ? '<span class="req">*</span>' : ""}</label><input type="${f.type === "date" ? "date" : "text"}" data-r="${i}" data-k="${f.k}" maxlength="400" ${f.type === "url" ? 'dir="ltr" style="text-align:right" placeholder="https://"' : ""}></div>`).join("")}</fieldset>`).join("");
+    (keep || []).forEach((it, i) => { if (i < n) q.fields.forEach(f => { const e = box.querySelector(`[data-r="${i}"][data-k="${f.k}"]`); if (e && it[f.k] != null) e.value = it[f.k]; }); });
+  }
   function val(q) {
+    if (q.type === "group") { const o = {}; q.fields.forEach(f => { const e = qEl(q).querySelector(`[data-g="${f.k}"]`), v = e ? e.value.trim() : ""; if (v) o[f.k] = v; }); return Object.keys(o).length ? o : ""; }
+    if (q.type === "repeat") { const c = toEn(qEl(q).querySelector("[data-rc]").value).replace(/\D/g, ""); return c === "" ? "" : { n: c, items: readItems(q) }; }
     const els = names(q); if (!els.length) return "";
     const t = els[0];
     if (t.type === "radio") { const c = [...els].find(e => e.checked); return c ? c.value : ""; }
@@ -169,6 +190,16 @@ function renderFormPage(box, entryId) {
       if (q.type === "tel" && !/^\+?[0-9\s\-]{8,15}$/.test(v)) m = "أدخل رقم هاتف صحيحًا.";
       if (q.type === "number") { const n = Number(v); if (isNaN(n) || (q.min != null && n < q.min) || (q.max != null && n > q.max)) m = `أدخل رقمًا بين ${q.min} و${q.max}.`; }
     }
+    if (!m && q.type === "group" && q.req && empty) m = "اكتب في أحد الحقلين على الأقل.";
+    if (!m && q.type === "repeat" && !empty) {
+      let badIn = false;
+      $$("fieldset.repi", w).forEach(fs => q.fields.forEach(f => {
+        const e = fs.querySelector(`[data-k="${f.k}"]`), x = e.value.trim();
+        const no = (f.req && !x) || (x && f.type === "url" && !/^(https?:\/\/|www\.|10\.\d{4,}\/)\S+$/i.test(x));
+        e.classList.toggle("er", !!no); if (no) badIn = true;
+      }));
+      if (badIn) m = "أكمل بيانات كل بحث (العنوان ومكان النشر والتاريخ)، وإن أدخلت الرابط فليكن رابطًا صحيحًا يبدأ بـ http.";
+    }
     if (!m && q.type === "checks" && Array.isArray(v) && v.some(x => String(x).startsWith("أخرى"))) { const ot = form.querySelector(`[name="q${q.id}_other"]`); if (ot && !ot.value.trim()) m = "حدد الخيار الآخر."; }
     w.classList.toggle("bad", !!m); w.querySelector(".msg").textContent = m; return !m;
   }
@@ -193,6 +224,8 @@ function renderFormPage(box, entryId) {
   function fill(a) {
     ALL.forEach(q => {
       const v = a[q.id]; if (v == null) return;
+      if (q.type === "group") { if (typeof v === "object") q.fields.forEach(f => { const e = qEl(q).querySelector(`[data-g="${f.k}"]`); if (e && v[f.k]) e.value = v[f.k]; }); return; }
+      if (q.type === "repeat") { if (typeof v === "object") { qEl(q).querySelector("[data-rc]").value = v.n; drawItems(q, +v.n, v.items); } return; }
       const els = [...names(q)]; if (!els.length) return; const t = els[0];
       if (t.type === "radio") { const e = els.find(x => x.value === v); if (e) e.checked = true; }
       else if (t.type === "checkbox") {
@@ -208,6 +241,11 @@ function renderFormPage(box, entryId) {
   const collect = () => { const a = {}; ALL.forEach(q => { if (!visible(q)) return; const v = val(q); if (Array.isArray(v) ? v.length : v) a[q.id] = v; }); return a; };
 
   form.addEventListener("input", e => { const t = e.target; if (t && t.matches && t.matches("input[inputmode=numeric],input[type=tel]")) { const n = toEn(t.value); if (n !== t.value) t.value = n; } }, true);
+  form.addEventListener("input", e => {
+    const t = e.target; if (!t || !t.matches || !t.matches("[data-rc]")) return;
+    const q = byKey(t.closest(".q").dataset.q), n = parseInt(toEn(t.value).replace(/\D/g, ""), 10);
+    t.value = isNaN(n) ? "" : String(Math.min(n, q.max || 30)); drawItems(q, isNaN(n) ? 0 : n, readItems(q));
+  });
   form.addEventListener("input", refresh);
   form.addEventListener("change", e => {
     const t = e.target, q = t && t.name ? byKey(t.name.replace(/^q/, "").replace(/_other$/, "")) : null;

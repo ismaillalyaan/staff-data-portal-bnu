@@ -30,6 +30,24 @@ const flat = def => def.sections.flatMap(s => s.qs);
 const strip = s => String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F‪-‮⁦-⁩]/g, "").trim();
 const toEn = s => String(s == null ? "" : s).replace(/[٠-٩]/g, c => c.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, c => c.charCodeAt(0) - 0x6F0);
 
+
+// One object of sub-fields (used by "group" and each item of "repeat"). bad = a required field is empty or a value is malformed.
+function cleanFields(src, fields) {
+  const out = {}; let bad = false;
+  src = src && typeof src === "object" && !Array.isArray(src) ? src : {};
+  for (const f of fields) {
+    let s = typeof src[f.k] === "string" ? strip(src[f.k]) : typeof src[f.k] === "number" ? String(src[f.k]) : "";
+    if (f.type === "date") s = toEn(s);
+    s = s.slice(0, 400);
+    if (s) {
+      if (f.type === "date" && (!/^\d{4}-\d{2}-\d{2}$/.test(s) || isNaN(Date.parse(s)))) bad = true;
+      else if (f.type === "url" && !/^(https?:\/\/|www\.|10\.\d{4,}\/)\S+$/i.test(s)) bad = true;
+      out[f.k] = s;
+    } else if (f.req) bad = true;
+  }
+  return { out, bad };
+}
+
 // Validates answers against the definition. Returns { stored, bad } where bad lists the question ids that failed.
 function validate(def, a) {
   const stored = {}, bad = [], shown = {};
@@ -51,6 +69,22 @@ function validate(def, a) {
       }
       if (q.exclusive && out.includes(q.exclusive) && out.length > 1) bad.push(q.id);
       v = out.length ? out : "";
+    } else if (t === "group") { // fixed set of sub-fields; with anyOf, one filled field is enough
+      const r = cleanFields(raw, q.fields.map(f => q.anyOf ? Object.assign({}, f, { req: false }) : f));
+      if (r.bad) bad.push(q.id);
+      v = Object.keys(r.out).length ? r.out : "";
+    } else if (t === "repeat") { // a count, then that many items of the same sub-fields
+      const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+      const ns = toEn(src.n == null ? "" : String(src.n)).trim();
+      if (ns !== "") {
+        const n = /^\d{1,3}$/.test(ns) ? +ns : -1, arr = Array.isArray(src.items) ? src.items : [];
+        if (n < 0 || n > (q.max || 30) || arr.length < n) bad.push(q.id);
+        else {
+          const items = [];
+          for (let i = 0; i < n; i++) { const r = cleanFields(arr[i], q.fields); if (r.bad) bad.push(q.id); items.push(r.out); }
+          v = { n: String(n), items };
+        }
+      }
     } else {
       let s = typeof raw === "number" && Number.isFinite(raw) ? String(raw) : typeof raw === "string" ? strip(raw) : "";
       if (t === "number" || t === "tel" || t === "date") s = toEn(s);
@@ -334,6 +368,7 @@ module.exports = async (req, res) => {
       if (action === "admin") {
         const me = await L.adminOf(req);
         if (!me) return L.send(res, 401, { ok: false });
+        if (!L.canForm(me, form)) return L.send(res, 403, { ok: false, error: "forbidden_form", form: me.form });
         if (!L.can(me, "data")) return L.send(res, 403, { ok: false, error: "forbidden" });
         return await getAdmin(req, res, form, me);
       }
@@ -349,6 +384,7 @@ module.exports = async (req, res) => {
     if (act.startsWith("form_")) {
       const me = await L.adminOf(req);
       if (!me) return L.send(res, 401, { ok: false });
+      if (!L.canForm(me, b.form)) return L.send(res, 403, { ok: false, error: "forbidden_form" });
       return await adminAct(req, res, b, me);
     }
     const uid = L.userId(req);

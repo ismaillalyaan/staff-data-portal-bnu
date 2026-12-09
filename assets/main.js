@@ -25,7 +25,7 @@ function renderHome(box) {
   const cards = FORMS_INFO.map(f => `<article class="pcard"><div class="pc-ic"><svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">${f.icon}</svg></div>
     <span class="pc-tag">${f.tag}</span><h3>${f.title}</h3><p>${f.desc}</p><div class="pc-f">${chipFor(f)}<a class="btn" href="${f.href}">${USER && OV && OV[f.k] && OV[f.k].count ? "فتح الاستمارة" : "ابدأ التعبئة"}</a></div></article>`).join("");
   const cta = USER
-    ? `<a class="btn" href="#account">حسابي</a>${IS_ADM ? '<a class="btn ghost light" href="#admin">لوحات الإدارة</a>' : ""}`
+    ? `<a class="btn" href="#account">حسابي</a>${IS_ADM ? `<a class="btn ghost light" href="${adminHref()}">${ADM_FORM === "all" ? "لوحات الإدارة" : "لوحة الإدارة"}</a>` : ""}`
     : '<a class="btn" href="#login">تسجيل الدخول</a><a class="btn ghost light" href="#signup">إنشاء حساب</a>';
   box.innerHTML = `<section class="hero2"><div class="container"><span class="eyebrow">Benha National University · Data Platform</span>
     <h1>منصة بيانات جامعة بنها الأهلية</h1>
@@ -59,7 +59,12 @@ async function route() {
   if (h === "login" || h === "signup") { if (USER) { afterAuth(); return; } renderAuthPage(app, h); return; }
   if (!FORM) {
     if (h === "account") { if (!USER) { location.hash = "#login"; return; } renderAccountPage(app); return; }
-    if (h === "admin" || h.indexOf("admin") === 0) { if (!USER) { location.hash = "#login"; return; } renderAdminLinks(app); return; }
+    if (h === "admin" || h.indexOf("admin") === 0) {
+      if (!USER) { location.hash = "#login"; return; }
+      if (!IS_ADM) { location.replace("/"); return; }
+      if (ADM_FORM !== "all") { location.replace(adminHref()); return; } // a normal admin: straight to his own form
+      renderAdminLinks(app); return;
+    }
     renderHome(app); return;
   }
   if (!DEF) { app.innerHTML = '<div class="container"><p class="lead" style="text-align:center;padding:70px 0">تعذر تحميل الاستمارة. حدّث الصفحة.</p></div>'; return; }

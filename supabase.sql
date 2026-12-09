@@ -134,3 +134,8 @@ insert into public.form_settings (form) values ('labs'), ('faculty') on conflict
 alter table public.form_entries enable row level security;
 alter table public.form_edit_requests enable row level security;
 alter table public.form_settings enable row level security;
+
+-- Each non-owner admin manages exactly one form (staff|labs|faculty); the owner manages all.
+alter table public.admins add column if not exists form text not null default 'staff';
+alter table public.admins drop constraint if exists admins_form_check;
+alter table public.admins add constraint admins_form_check check (form in ('staff','labs','faculty'));

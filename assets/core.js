@@ -19,21 +19,24 @@ async function api(path, body) {
 }
 
 /* ---------- session ---------- */
-let USER = null, IS_ADM = false, CFGERR = false, ME_READY = false;
+let USER = null, IS_ADM = false, ADM_FORM = null, CFGERR = false, ME_READY = false;
 async function loadMe() {
   const r = await api("/api/auth");
   CFGERR = r.status === 503;
-  if (r.status === 200 && r.j) { USER = r.j.user || null; IS_ADM = !!r.j.admin; } else { USER = null; IS_ADM = false; }
+  if (r.status === 200 && r.j) { USER = r.j.user || null; IS_ADM = !!r.j.admin; ADM_FORM = r.j.adminForm || null; } else { USER = null; IS_ADM = false; ADM_FORM = null; }
   ME_READY = true; renderChrome();
 }
 function renderChrome() {
   const hd = $("#hdUser"); if (!hd) return;
   hd.hidden = !USER;
   if (USER) { $("#hdAv").textContent = initial(USER.first); $("#hdName").textContent = "أهلاً، " + USER.first; }
-  $("#hdAdmin").hidden = !(USER && IS_ADM);
+  const ha = $("#hdAdmin"); ha.hidden = !(USER && IS_ADM); ha.href = adminHref();
 }
+// a super admin (ADM_FORM "all") picks a form first; a normal admin goes straight to the panel of the form he manages
+function adminHref() { return !IS_ADM || ADM_FORM === "all" || !ADM_FORM ? "/#admin" : (ADM_FORM === "staff" ? "/staff/" : "/" + ADM_FORM + "/") + "#admin"; }
+const canAdminForm = f => IS_ADM && (ADM_FORM === "all" || ADM_FORM === f);
 const go2 = h => { if (location.hash === "#" + h) route(); else location.hash = h; };
-async function doLogout() { await api("/api/auth", { action: "logout" }); USER = null; IS_ADM = false; renderChrome(); if (FORM) location.href = "/#login"; else go2("login"); }
+async function doLogout() { await api("/api/auth", { action: "logout" }); USER = null; IS_ADM = false; ADM_FORM = null; renderChrome(); if (FORM) location.href = "/#login"; else go2("login"); }
 
 /* ---------- small UI helpers ---------- */
 const aMsg = (id, t, ok) => { const m = $("#" + id); if (!m) return; m.textContent = t || ""; m.classList.toggle("ok", !!ok); };
