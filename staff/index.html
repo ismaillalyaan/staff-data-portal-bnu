@@ -1081,7 +1081,7 @@ async function adminInit(){
   if(r.status===200&&r.j&&r.j.ok){ADMIN=true;ADM.records=r.j.records||[];ADM.settings=r.j.settings||null;ADM.requests=r.j.requests||[];ADM.admins=r.j.admins||[];ADM.people=r.j.people||[];ADM.me=r.j.me||null;ADM.colleges=r.j.colleges||[];ADM.editId="";renderAdmin();return;}
   ADMIN=false;
   if(r.status===401){renderLogin();return;}
-  if(r.status===403&&r.j&&r.j.error==="forbidden_form"){const f=(r.j.form||"");box.innerHTML='<div class="empty"><h2>هذه اللوحة ليست لاستمارتك</h2><p>تم إسنادك لإدارة «'+esc(formName(f))+'».</p><div class="row" style="justify-content:center"><a class="btn" href="'+(f==="labs"?"/labs/":"/faculty/")+'#admin">فتح لوحتك</a></div></div>';return;}
+  if(r.status===403&&r.j&&r.j.error==="forbidden_form"){const fs=Array.isArray(r.j.forms)&&r.j.forms.length?r.j.forms:(r.j.form?[r.j.form]:[]);const to=fs.length>1?"/#admin":(fs[0]==="labs"?"/labs/":"/faculty/")+"#admin";box.innerHTML='<div class="empty"><h2>هذه اللوحة ليست لاستمارتك</h2><p>تم إسنادك لإدارة: '+esc(fs.map(formName).join("، "))+'.</p><div class="row" style="justify-content:center"><a class="btn" href="'+to+'">'+(fs.length>1?"فتح لوحاتك":"فتح لوحتك")+'</a></div></div>';return;}
   if(r.status===503){box.innerHTML='<div class="empty"><h2>لوحة الإدارة غير مفعّلة</h2><p>تحقق من متغيرات البيئة في Vercel: SESSION_SECRET (32 حرفًا على الأقل) ومفاتيح Supabase، ثم أعد النشر.</p></div>';return;}
   if(r.status===502){box.innerHTML='<div class="empty"><h2>تعذر قراءة البيانات</h2><p>تحقق من اتصال الخادم بقاعدة بيانات Supabase ومن متغيرات البيئة.</p></div>';return;}
   box.innerHTML='<div class="empty"><h2>تعذر الاتصال بالخادم</h2><p>حاول مرة أخرى بعد قليل.</p></div>';
@@ -1162,7 +1162,7 @@ function renderAdmin(){
   $("#adminBody").innerHTML=`<div class="adm-shell" id="admShell">
     <aside class="adm-side" id="admSide" aria-label="قائمة الإدارة"><div class="adm-side-in">
       <div class="adm-brand"><b>لوحة الإدارة</b><small>بوابة الهيئة المعاونة</small></div>
-      <nav class="adm-navs">${nav}</nav>
+      <nav class="adm-navs">${nav}${ADM_FORM==="all"||ADM_FORMS.length>1?'<div style="margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,.14)"><a class="adm-nav" href="/#admin"><span>تبديل الاستمارة</span></a></div>':""}</nav>
       <div class="adm-user"><div class="adm-ut"><b>${esc(me.name||"—")}</b><small dir="ltr">${esc(me.email||"")}</small></div><button type="button" class="adm-out" id="admOut" title="تسجيل الخروج" aria-label="تسجيل الخروج">${ico("out")}</button></div>
     </div></aside>
     <div class="adm-scrim" id="admScrim"></div>
@@ -1652,8 +1652,13 @@ const FORM_L=[["staff","استمارة الهيئة المعاونة"],["labs","
 const formName=k=>k==="all"?"كل الاستمارات":((FORM_L.find(x=>x[0]===k)||[])[1]||k);
 function grantForm(p,g){
   const all=!g.colleges;
-  return `<fieldset class="gf"><legend>الاستمارة المُسندة</legend>${FORM_L.map(f=>`<label class="opt"><input type="radio" name="${p}form" value="${f[0]}" ${(g.form||"staff")===f[0]?"checked":""}><span>${f[1]}</span></label>`).join("")}
-    <p class="hint" style="margin:8px 0 0">يدير المسؤول استمارة واحدة فقط ويدخل لوحتها مباشرة. المالك وحده يدير جميع الاستمارات.</p></fieldset>
+  const fset=Array.isArray(g.forms)&&g.forms.length?g.forms:(g.form&&g.form!=="all"&&g.form!=="multi"?[g.form]:["staff"]);
+  return `<fieldset class="gf"><legend>الاستمارات المُسندة</legend>
+    <div class="gf-pre"><span>اختيار سريع:</span>
+      <button type="button" class="adm-pill" data-fpre="${p}" data-fset="staff,labs,faculty">كل الاستمارات</button>
+      <button type="button" class="adm-pill" data-fpre="${p}" data-fset="staff">هذه الاستمارة فقط</button></div>
+    ${FORM_L.map(f=>`<label class="opt"><input type="checkbox" name="${p}form" value="${f[0]}" ${fset.includes(f[0])?"checked":""}><span>${f[1]}</span></label>`).join("")}
+    <p class="hint" style="margin:8px 0 0">يمكن إسناد استمارة واحدة أو أكثر للمسؤول. المالك وحده يدير جميع الاستمارات وإدارة المسؤولين.</p></fieldset>
   <fieldset class="gf"><legend>الصلاحيات</legend>
     <div class="gf-pre"><span>قوالب:</span>
       <button type="button" class="adm-pill" data-pre="${p}" data-set="data,requests,settings,passwords">صلاحيات كاملة</button>
@@ -1670,18 +1675,20 @@ function grantForm(p,g){
   </fieldset>`;
 }
 function bindGrant(p){
+  $$(`[data-fpre="${p}"]`).forEach(b=>b.onclick=()=>{const set=b.dataset.fset.split(",").filter(Boolean); $$(`input[name=${p}form]`).forEach(i=>i.checked=set.includes(i.value));});
   $$(`[data-pre="${p}"]`).forEach(b=>b.onclick=()=>{const set=b.dataset.set.split(",").filter(Boolean); $$(`input[name=${p}perm]`).forEach(i=>i.checked=set.includes(i.value));});
   $$(`input[name=${p}scope]`).forEach(i=>i.onchange=()=>{$("#"+p+"cols").hidden=($(`input[name=${p}scope]:checked`)||{}).value!=="sel";});
 }
-// returns {permissions,allColleges,colleges} or a string with the problem
+// returns {permissions,allColleges,colleges,forms} or a string with the problem
 function readGrantForm(p){
+  const forms=$$(`input[name=${p}form]:checked`).map(i=>i.value);
   const permissions=$$(`input[name=${p}perm]:checked`).map(i=>i.value);
   const all=($(`input[name=${p}scope]:checked`)||{}).value!=="sel";
   const colleges=$$(`input[name=${p}col]:checked`).map(i=>i.value);
+  if(!forms.length) return "اختر استمارة واحدة على الأقل.";
   if(!permissions.length) return "اختر صلاحية واحدة على الأقل.";
   if(!all&&!colleges.length) return "اختر كلية واحدة على الأقل أو اجعل النطاق «كل الكليات».";
-  const form=($(`input[name=${p}form]:checked`)||{}).value||"staff";
-  return {permissions,allColleges:all,colleges:all?[]:colleges,form};
+  return {permissions,allColleges:all,colleges:all?[]:colleges,forms};
 }
 /* --- سجل النشاط (للمالك فقط) --- */
 const LOG={rows:[],more:false,cat:"",q:"",busy:false,err:""};
@@ -1742,16 +1749,17 @@ function secLogs(){
 function secAdmins(){
   const perms=a=>a.role==="owner"?"جميع الصلاحيات":(a.permissions.length?a.permissions.map(k=>(PERM_L[k]||[k])[0]).join("، "):'<span class="chip wait">بلا صلاحيات</span>');
   const cols=a=>a.colleges?a.colleges.map(CSHORT).join("، "):"كل الكليات";
+  const fms=a=>a.role==="owner"?"كل الاستمارات":(Array.isArray(a.forms)&&a.forms.length?(a.forms.length===FORM_L.length?"كل الاستمارات":a.forms.map(formName).join("، ")):formName(a.form));
   const rows=ADM.admins.map(a=>{
     const own=a.role==="owner", editing=ADM.editId===a.id;
-    return `<tr><td class="who"><b>${esc(a.name)}</b>${own?'<span class="own">المالك</span>':""}<small>${esc(a.email)}</small></td><td>${esc(formName(a.form))}</td><td>${perms(a)}</td><td>${esc(cols(a))}</td>
+    return `<tr><td class="who"><b>${esc(a.name)}</b>${own?'<span class="own">المالك</span>':""}<small>${esc(a.email)}</small></td><td>${esc(fms(a))}</td><td>${perms(a)}</td><td>${esc(cols(a))}</td>
       <td class="act">${own?"":`<button class="btn ghost sm" type="button" data-edit="${esc(a.id)}">${editing?"إغلاق":"تعديل"}</button><button class="btn ghost sm" type="button" data-rm="${esc(a.id)}">إزالة</button>`}</td></tr>`+
       (editing?`<tr class="ed"><td colspan="5">${grantForm("e",a)}<div class="amsg" id="eM" role="status"></div><button class="btn sm" type="button" id="eSave" data-id="${esc(a.id)}">حفظ التعديلات</button></td></tr>`:"");
   }).join("");
-  $("#admSec").innerHTML=`<div class="adm-tw"><table class="adm-tbl"><thead><tr><th>المسؤول</th><th>الاستمارة</th><th>الصلاحيات</th><th>الكليات</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`+
+  $("#admSec").innerHTML=`<div class="adm-tw"><table class="adm-tbl"><thead><tr><th>المسؤول</th><th>الاستمارات</th><th>الصلاحيات</th><th>الكليات</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`+
     `<div class="adm-card"><h3>إضافة مسؤول</h3><p class="sub">يجب أن يكون للشخص حساب في الموقع.</p>
       <div class="af adm-narrow"><label for="adE">بريد الحساب</label><input id="adE" type="email" dir="ltr" autocomplete="off" maxlength="120"></div>
-      ${grantForm("n",{permissions:[],colleges:null,form:"staff"})}
+      ${grantForm("n",{permissions:[],colleges:null,forms:["staff"]})}
       <div class="amsg" id="adM" role="status"></div><button class="btn" id="adB" type="button">إضافة مسؤول</button></div>`;
   bindGrant("n"); if(ADM.editId) bindGrant("e");
   $("#adB").onclick=async()=>{
@@ -1762,7 +1770,7 @@ function secAdmins(){
     const r=await post(Object.assign({action:"addadmin",email:e},g)); if(!r) return;
     b.disabled=false;
     if(okRes(r)){ADM.admins=r.j.admins||[];admFlash("adM","تمت الإضافة.",true);renderAdmin();return;}
-    aMsg("adM",r.status===404?"لا يوجد حساب بهذا البريد. اطلب منه إنشاء حساب أولًا.":r.status===409?"هذا الحساب مسؤول بالفعل. استخدم «تعديل».":r.status===403?"هذا الإجراء للمالك فقط.":"تعذر التنفيذ. حاول مرة أخرى.");
+    aMsg("adM",r.j&&r.j.error==="need_migration"?"لتفعيل أكثر من استمارة لمسؤول واحد، شغّل تحديث supabase.sql في Supabase أولًا.":r.status===404?"لا يوجد حساب بهذا البريد. اطلب منه إنشاء حساب أولًا.":r.status===409?"هذا الحساب مسؤول بالفعل. استخدم «تعديل».":r.status===403?"هذا الإجراء للمالك فقط.":"تعذر التنفيذ. حاول مرة أخرى.");
   };
   $$("[data-edit]").forEach(b=>b.onclick=()=>{ADM.editId=ADM.editId===b.dataset.edit?"":b.dataset.edit;secAdmins();});
   const es=$("#eSave"); if(es) es.onclick=async()=>{
@@ -1772,7 +1780,7 @@ function secAdmins(){
     const r=await post(Object.assign({action:"updateadmin",id:es.dataset.id},g)); if(!r) return;
     es.disabled=false;
     if(okRes(r)){ADM.admins=r.j.admins||[];ADM.editId="";renderAdmin();return;}
-    aMsg("eM",r.status===404?"لم يعد هذا الحساب مسؤولًا.":"تعذر الحفظ. حاول مرة أخرى.");
+    aMsg("eM",r.j&&r.j.error==="need_migration"?"لتفعيل أكثر من استمارة لمسؤول واحد، شغّل تحديث supabase.sql في Supabase أولًا.":r.status===404?"لم يعد هذا الحساب مسؤولًا.":"تعذر الحفظ. حاول مرة أخرى.");
   };
   $$("[data-rm]").forEach(b=>b.onclick=async()=>{
     if(!confirm("إزالة صلاحية المسؤول من هذا الحساب؟")) return;
@@ -1875,7 +1883,8 @@ addEventListener("hashchange",()=>{route();window.scrollTo(0,0);});
 
 
 /* ===== الحسابات: تسجيل وتحقق بالكود وصفحة المستخدم ===== */
-let ADM_FORM=null, EDIT=null, IS_ADM_USER=false, USER=null, MYRESP=null, STATUS={open:true,message:""}, ME_READY=false, CFGERR=false, EDITING=false, curHash="", resendAt=0, rsTimer=0;
+let ADM_FORM=null, ADM_FORMS=[], EDIT=null, IS_ADM_USER=false, USER=null, MYRESP=null, STATUS={open:true,message:""}, ME_READY=false, CFGERR=false, EDITING=false, curHash="", resendAt=0, rsTimer=0;
+const canStaffAdmin=()=>IS_ADM_USER&&(ADM_FORM==="all"||ADM_FORMS.includes("staff"));
 let PEND="";
 try{PEND=sessionStorage.getItem("pendEmail")||"";}catch(e){}
 const setPend=e=>{PEND=e||"";try{e?sessionStorage.setItem("pendEmail",e):sessionStorage.removeItem("pendEmail");}catch(x){}};
@@ -1886,8 +1895,8 @@ const aMsg=(id,t,ok)=>{const m=$("#"+id); if(!m) return; m.textContent=t||""; m.
 async function loadMe(){
   const r=await api("/api/auth");
   CFGERR=r.status===503;
-  if(r.status===200&&r.j){USER=r.j.user||null; MYRESP=r.j.response||null; STATUS=r.j.status||STATUS; EDIT=r.j.edit||null; IS_ADM_USER=!!r.j.admin; ADM_FORM=r.j.adminForm||null;}
-  else {USER=null; MYRESP=null; EDIT=null; IS_ADM_USER=false;}
+  if(r.status===200&&r.j){USER=r.j.user||null; MYRESP=r.j.response||null; STATUS=r.j.status||STATUS; EDIT=r.j.edit||null; IS_ADM_USER=!!r.j.admin; ADM_FORM=r.j.adminForm||null; ADM_FORMS=Array.isArray(r.j.adminForms)?r.j.adminForms:(ADM_FORM&&ADM_FORM!=="all"&&ADM_FORM!=="multi"?[ADM_FORM]:[]);}
+  else {USER=null; MYRESP=null; EDIT=null; IS_ADM_USER=false; ADM_FORM=null; ADM_FORMS=[];}
   ME_READY=true; renderChrome();
 }
 function renderChrome(){
@@ -1895,7 +1904,7 @@ function renderChrome(){
   if(hd){
     hd.hidden=!USER;
     if(USER){$("#hdAv").textContent=initial(USER.first); $("#hdName").textContent="أهلاً، "+USER.first;}
-    const ab=$("#hdAdmin"); if(ab) ab.hidden=!(USER&&IS_ADM_USER&&(ADM_FORM==="all"||ADM_FORM==="staff"));
+    const ab=$("#hdAdmin"); if(ab) ab.hidden=!(USER&&canStaffAdmin());
   }
   const w=$("#whoForm");
   if(w){
@@ -2093,7 +2102,7 @@ function renderAccount(){
        <details class="dd"><summary>تغيير كلمة المرور</summary><div style="padding:12px">${pwField("pfC","كلمة المرور الحالية","current-password")}${pwField("pfP","كلمة المرور الجديدة","new-password")}</div></details>
        <div class="amsg" id="pfM" role="status" style="margin-top:12px"></div>
        <div class="row" style="justify-content:flex-start"><button class="btn" id="pfB" type="submit">حفظ التعديلات</button><button class="btn ghost" id="outB" type="button">تسجيل الخروج</button></div>
-      </form>${IS_ADM_USER&&(ADM_FORM==="all"||ADM_FORM==="staff")?'<div class="row" style="justify-content:flex-start;margin-top:14px"><a class="btn admbtn" href="#admin">الذهاب إلى لوحة الإدارة</a></div>':""}`)}
+      </form>${canStaffAdmin()?'<div class="row" style="justify-content:flex-start;margin-top:14px"><a class="btn admbtn" href="#admin">الذهاب إلى لوحة الإدارة</a></div>':""}`)}
    </div>`;
   const v=$("#viewA"); if(v) v.onclick=()=>{const b=$("#ansBox"); b.hidden=!b.hidden; v.textContent=b.hidden?"عرض إجاباتي":"إخفاء الإجابات";};
   $$("[data-h]").forEach(b=>b.onclick=()=>{const d=$("#h"+b.dataset.h); d.hidden=!d.hidden; b.textContent=d.hidden?"عرض":"إخفاء";});

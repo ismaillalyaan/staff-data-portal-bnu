@@ -148,33 +148,44 @@ const adminCookieUid = req => readSigned(req, COOKIE, "adm");
 // Permissions an admin can be given. The owner always has all of them and sees every college.
 const PERMS = ["data", "requests", "settings", "passwords"];
 const FORM_KEYS = ["staff", "labs", "faculty"];
-// Returns { uid, role, permissions, colleges } or null. colleges === null means "all colleges".
+function formsOfRow(row) {
+  if (!row) return [];
+  if (row.role === "owner") return FORM_KEYS.slice();
+  if (Array.isArray(row.forms) && row.forms.length) {
+    const clean = [...new Set(row.forms.map(String).filter(f => FORM_KEYS.includes(f)))];
+    if (clean.length) return clean;
+  }
+  return [FORM_KEYS.includes(row.form) ? row.form : "staff"];
+}
+// Returns { uid, role, form, forms, permissions, colleges } or null. colleges === null means "all colleges".
 async function adminOf(req) {
   const uid = readSigned(req, COOKIE, "adm");
   if (!uid) return null;
-  const r = await sb().db("admins?user_id=eq." + encodeURIComponent(uid) + "&select=role,permissions,colleges,form&limit=1");
+  const r = await sb().db("admins?user_id=eq." + encodeURIComponent(uid) + "&select=*&limit=1");
   if (!r.ok) throw new Error("admin lookup failed");
   const row = Array.isArray(r.j) && r.j[0];
   if (!row) return null;
-  const owner = row.role === "owner";
+  const owner = row.role === "owner", forms = formsOfRow(row);
   return {
-    uid, role: row.role, form: FORM_KEYS.includes(row.form) ? row.form : "staff",
+    uid, role: row.role, form: forms[0], forms,
     permissions: owner ? PERMS.slice() : (Array.isArray(row.permissions) ? row.permissions.filter(p => PERMS.includes(p)) : []),
     colleges: owner || !Array.isArray(row.colleges) ? null : row.colleges
   };
 }
 const can = (me, perm) => !!me && me.permissions.includes(perm);
-// The owner manages every form; any other admin only the one form they were assigned to.
-const canForm = (me, form) => !!me && (me.role === "owner" || me.form === form);
+// The owner manages every form; any other admin manages the forms they were assigned to.
+const canForm = (me, form) => !!me && (me.role === "owner" || (Array.isArray(me.forms) ? me.forms.includes(form) : me.form === form));
 // college of a response (question 7); "" when unknown
 const collegeOf = answers => (answers && typeof answers === "object" && typeof answers["7"] === "string") ? answers["7"] : "";
 const inScope = (me, college) => !me.colleges || me.colleges.includes(college);
 // Is this account an admin? (used to show the admin link to the user)
-// { role, form } of an admin account, or null. form is "all" for the owner.
+// { role, form, forms } of an admin account, or null. form is "all" for owner or "multi" when >1 form.
 async function adminInfo(uid) {
-  const r = await sb().db("admins?user_id=eq." + encodeURIComponent(uid) + "&select=role,form&limit=1");
+  const r = await sb().db("admins?user_id=eq." + encodeURIComponent(uid) + "&select=*&limit=1");
   const row = r.ok && Array.isArray(r.j) && r.j[0];
-  return row ? { role: row.role, form: row.role === "owner" ? "all" : (FORM_KEYS.includes(row.form) ? row.form : "staff") } : null;
+  if (!row) return null;
+  const forms = formsOfRow(row);
+  return { role: row.role, forms, form: row.role === "owner" ? "all" : (forms.length > 1 ? "multi" : forms[0]) };
 }
 async function isAdminUser(uid) {
   const r = await sb().db("admins?user_id=eq." + encodeURIComponent(uid) + "&select=role&limit=1");
@@ -205,7 +216,7 @@ function sameOrigin(req) {
 module.exports = {
   QUESTIONS, HEADERS, DEFAULT_MESSAGE, send, cleanText, clientIp, safeEq,
   readRecords, readSettings, writeSettings, isOpen, publicStatus,
-  cairoToISO, isoToCairo, makeCookie, clearCookie, adminOf, adminInfo, canForm, FORM_KEYS, isAdminUser, sameOrigin, secretOk,
+  cairoToISO, isoToCairo, makeCookie, clearCookie, adminOf, adminInfo, canForm, formsOfRow, FORM_KEYS, isAdminUser, sameOrigin, secretOk,
   PERMS, can, collegeOf, inScope,
   makeUserCookie, clearUserCookie, userId, userSecretOk, adminCookieUid, logEvent
 };

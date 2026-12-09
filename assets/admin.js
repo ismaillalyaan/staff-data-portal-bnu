@@ -43,7 +43,7 @@ async function loadAdmin() {
     if (m.status === 200 && m.j && m.j.admin) r = await api("/api/forms?action=admin&form=" + FORM);
   }
   if (r.status === 200 && r.j && r.j.ok) { ADM.d = r.j; ADM.err = ""; }
-  else if (r.status === 403 && r.j && r.j.error === "forbidden_form") { ADM.d = null; ADM.err = "forbidden"; ADM.own = r.j.form || ""; }
+  else if (r.status === 403 && r.j && r.j.error === "forbidden_form") { ADM.d = null; ADM.err = "forbidden"; ADM.own = Array.isArray(r.j.forms) && r.j.forms.length ? r.j.forms : (r.j.form ? [r.j.form] : []); }
   else { ADM.d = null; ADM.err = r.status === 403 ? "لا تملك صلاحية عرض البيانات." : r.status === 401 ? "login" : "تعذر تحميل البيانات."; }
 }
 const has = p => !!(ADM.d && ADM.d.me && ADM.d.me.permissions && ADM.d.me.permissions.includes(p));
@@ -161,8 +161,9 @@ function renderAdminPage(box) {
     return;
   }
   if (ADM.err === "forbidden") {
-    const to = ADM.own === "all" ? "/#admin" : (ADM.own === "staff" ? "/staff/" : "/" + ADM.own + "/") + "#admin";
-    box.innerHTML = `<section class="band"><div class="container"><h1>لوحة الإدارة</h1></div></section><div class="container"><div class="done-box" style="margin-top:30px"><h2>هذه اللوحة ليست ضمن صلاحياتك</h2><p class="lead">تم إسنادك لإدارة «${esc(formName(ADM.own))}».</p><a class="btn" href="${to}">فتح لوحتي</a></div></div>`;
+    const fs = Array.isArray(ADM.own) ? ADM.own : (ADM.own ? [ADM.own] : []);
+    const to = fs.length > 1 ? "/#admin" : (fs[0] === "staff" ? "/staff/" : "/" + (fs[0] || "") + "/") + "#admin";
+    box.innerHTML = `<section class="band"><div class="container"><h1>لوحة الإدارة</h1></div></section><div class="container"><div class="done-box" style="margin-top:30px"><h2>هذه اللوحة ليست ضمن صلاحياتك</h2><p class="lead">تم إسنادك لإدارة: ${esc(fs.map(formName).join("، ") || "استمارة أخرى")}.</p><a class="btn" href="${to}">${fs.length > 1 ? "فتح لوحاتي" : "فتح لوحتي"}</a></div></div>`;
     return;
   }
   if (!ADM.d) {
@@ -176,7 +177,7 @@ function renderAdminPage(box) {
     const label = s.k === "records" && d.def.multi ? "المعامل المسجّلة" : s.t;
     return `<a class="adm-nav ${s.k === cur.k ? "on" : ""}" href="#admin/${s.k}"${s.k === cur.k ? ' aria-current="page"' : ""}>${ico(s.i)}<span>${label}</span>${b ? `<em class="adm-bd">${b}</em>` : ""}</a>`;
   }).join("");
-  const extraLinks = `<a class="adm-nav" href="#"><span>← العودة للاستمارة</span></a>${ADM_FORM === "all" ? '<a class="adm-nav" href="/#admin"><span>تبديل الاستمارة</span></a>' : ""}`;
+  const extraLinks = `<a class="adm-nav" href="#"><span>← العودة للاستمارة</span></a>${hasMultiAdmin() ? '<a class="adm-nav" href="/#admin"><span>تبديل الاستمارة</span></a>' : ""}`;
   box.innerHTML = `<div class="adm-shell" id="admShell">
     <aside class="adm-side" id="admSide" aria-label="قائمة الإدارة"><div class="adm-side-in">
       <div class="adm-brand"><b>لوحة الإدارة</b><small>${esc(d.def.short)}</small></div>
@@ -501,8 +502,13 @@ function secPasswords() {
 /* --- 8. المسؤولون والصلاحيات (للمالك فقط) --- */
 function grantForm(p, g) {
   const all = !g.colleges, cols = ADM.d.colleges || [];
-  return `<fieldset class="gf"><legend>الاستمارة المُسندة</legend>${FORM_L.map(f => `<label class="opt"><input type="radio" name="${p}form" value="${f[0]}" ${(g.form || FORM) === f[0] ? "checked" : ""}><span>${f[1]}</span></label>`).join("")}
-    <p class="hint" style="margin:8px 0 0">يدير المسؤول استمارة واحدة فقط ويدخل لوحتها مباشرة. المالك وحده يدير جميع الاستمارات.</p></fieldset>
+  const fset = Array.isArray(g.forms) && g.forms.length ? g.forms : (g.form && g.form !== "all" && g.form !== "multi" ? [g.form] : [FORM]);
+  return `<fieldset class="gf"><legend>الاستمارات المُسندة</legend>
+    <div class="gf-pre"><span>اختيار سريع:</span>
+      <button type="button" class="adm-pill" data-fpre="${p}" data-fset="staff,labs,faculty">كل الاستمارات</button>
+      <button type="button" class="adm-pill" data-fpre="${p}" data-fset="${FORM}">هذه الاستمارة فقط</button></div>
+    ${FORM_L.map(f => `<label class="opt"><input type="checkbox" name="${p}form" value="${f[0]}" ${fset.includes(f[0]) ? "checked" : ""}><span>${f[1]}</span></label>`).join("")}
+    <p class="hint" style="margin:8px 0 0">يمكن إسناد استمارة واحدة أو أكثر للمسؤول. المالك وحده يدير جميع الاستمارات وإدارة المسؤولين.</p></fieldset>
   <fieldset class="gf"><legend>الصلاحيات</legend>
     <div class="gf-pre"><span>قوالب:</span>
       <button type="button" class="adm-pill" data-pre="${p}" data-set="data,requests,settings,passwords">صلاحيات كاملة</button>
@@ -519,31 +525,34 @@ function grantForm(p, g) {
   </fieldset>`;
 }
 function bindGrant(p) {
+  $$(`[data-fpre="${p}"]`).forEach(b => b.onclick = () => { const set = b.dataset.fset.split(",").filter(Boolean); $$(`input[name=${p}form]`).forEach(i => i.checked = set.includes(i.value)); });
   $$(`[data-pre="${p}"]`).forEach(b => b.onclick = () => { const set = b.dataset.set.split(",").filter(Boolean); $$(`input[name=${p}perm]`).forEach(i => i.checked = set.includes(i.value)); });
   $$(`input[name=${p}scope]`).forEach(i => i.onchange = () => { $("#" + p + "cols").hidden = ($(`input[name=${p}scope]:checked`) || {}).value !== "sel"; });
 }
 function readGrantForm(p) {
+  const forms = $$(`input[name=${p}form]:checked`).map(i => i.value);
   const permissions = $$(`input[name=${p}perm]:checked`).map(i => i.value);
   const all = ($(`input[name=${p}scope]:checked`) || {}).value !== "sel";
   const colleges = $$(`input[name=${p}col]:checked`).map(i => i.value);
+  if (!forms.length) return "اختر استمارة واحدة على الأقل.";
   if (!permissions.length) return "اختر صلاحية واحدة على الأقل.";
   if (!all && !colleges.length) return "اختر كلية واحدة على الأقل أو اجعل النطاق «كل الكليات».";
-  const targetForm = ($(`input[name=${p}form]:checked`) || {}).value || FORM;
-  return { permissions, allColleges: all, colleges: all ? [] : colleges, targetForm };
+  return { permissions, allColleges: all, colleges: all ? [] : colleges, forms };
 }
 function secAdmins() {
   const perms = a => a.role === "owner" ? "جميع الصلاحيات" : (a.permissions.length ? a.permissions.map(k => (PERM_L[k] || [k])[0]).join("، ") : '<span class="chip wait">بلا صلاحيات</span>');
   const cols = a => a.colleges ? a.colleges.map(CSHORT).join("، ") : "كل الكليات";
+  const fms = a => a.role === "owner" ? "كل الاستمارات" : (Array.isArray(a.forms) && a.forms.length ? (a.forms.length === FORM_L.length ? "كل الاستمارات" : a.forms.map(formName).join("، ")) : formName(a.form));
   const rows = (ADM.d.admins || []).map(a => {
     const own = a.role === "owner", editing = ADM.editId === a.id;
-    return `<tr><td class="who"><b>${esc(a.name)}</b>${own ? '<span class="own">المالك</span>' : ""}<small>${esc(a.email)}</small></td><td>${esc(formName(a.form))}</td><td>${perms(a)}</td><td>${esc(cols(a))}</td>
+    return `<tr><td class="who"><b>${esc(a.name)}</b>${own ? '<span class="own">المالك</span>' : ""}<small>${esc(a.email)}</small></td><td>${esc(fms(a))}</td><td>${perms(a)}</td><td>${esc(cols(a))}</td>
       <td class="act">${own ? "" : `<button class="btn ghost sm" type="button" data-edit="${esc(a.id)}">${editing ? "إغلاق" : "تعديل"}</button><button class="btn ghost sm" type="button" data-rm="${esc(a.id)}">إزالة</button>`}</td></tr>` +
       (editing ? `<tr class="ed"><td colspan="5">${grantForm("e", a)}<div class="amsg" id="eM" role="status"></div><button class="btn sm" type="button" id="eSave" data-id="${esc(a.id)}">حفظ التعديلات</button></td></tr>` : "");
   }).join("");
-  $("#admSec").innerHTML = `<div class="adm-tw"><table class="adm-tbl"><thead><tr><th>المسؤول</th><th>الاستمارة</th><th>الصلاحيات</th><th>الكليات</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` +
+  $("#admSec").innerHTML = `<div class="adm-tw"><table class="adm-tbl"><thead><tr><th>المسؤول</th><th>الاستمارات</th><th>الصلاحيات</th><th>الكليات</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` +
     `<div class="adm-card"><h3>إضافة مسؤول</h3><p class="sub">يجب أن يكون للشخص حساب في الموقع.</p>
       <div class="af adm-narrow"><label for="adE">بريد الحساب</label><input id="adE" type="email" dir="ltr" autocomplete="off" maxlength="120"></div>
-      ${grantForm("n", { permissions: [], colleges: null, form: FORM })}
+      ${grantForm("n", { permissions: [], colleges: null, forms: [FORM] })}
       <div class="amsg" id="adM" role="status"></div><button class="btn" id="adB" type="button">إضافة مسؤول</button></div>`;
   bindGrant("n"); if (ADM.editId) bindGrant("e");
   $("#adB").onclick = async () => {
@@ -554,7 +563,7 @@ function secAdmins() {
     const r = await post(Object.assign({ action: "form_addadmin", email: e }, g)); if (!r) return;
     b.disabled = false;
     if (okRes(r)) { ADM.d.admins = r.j.admins || []; admFlash("adM", "تمت الإضافة.", true); renderAdminPage($("#app")); return; }
-    aMsg("adM", r.status === 404 ? "لا يوجد حساب بهذا البريد. اطلب منه إنشاء حساب أولًا." : r.status === 409 ? "هذا الحساب مسؤول بالفعل. استخدم «تعديل»." : r.status === 403 ? "هذا الإجراء للمالك فقط." : "تعذر التنفيذ. حاول مرة أخرى.");
+    aMsg("adM", r.j && r.j.error === "need_migration" ? "لتفعيل أكثر من استمارة لمسؤول واحد، شغّل تحديث supabase.sql في Supabase أولًا." : r.status === 404 ? "لا يوجد حساب بهذا البريد. اطلب منه إنشاء حساب أولًا." : r.status === 409 ? "هذا الحساب مسؤول بالفعل. استخدم «تعديل»." : r.status === 403 ? "هذا الإجراء للمالك فقط." : "تعذر التنفيذ. حاول مرة أخرى.");
   };
   $$("[data-edit]").forEach(b => b.onclick = () => { ADM.editId = ADM.editId === b.dataset.edit ? "" : b.dataset.edit; secAdmins(); });
   const es = $("#eSave"); if (es) es.onclick = async () => {
@@ -564,7 +573,7 @@ function secAdmins() {
     const r = await post(Object.assign({ action: "form_updateadmin", id: es.dataset.id }, g)); if (!r) return;
     es.disabled = false;
     if (okRes(r)) { ADM.d.admins = r.j.admins || []; ADM.editId = ""; renderAdminPage($("#app")); return; }
-    aMsg("eM", r.status === 404 ? "لم يعد هذا الحساب مسؤولًا." : "تعذر الحفظ. حاول مرة أخرى.");
+    aMsg("eM", r.j && r.j.error === "need_migration" ? "لتفعيل أكثر من استمارة لمسؤول واحد، شغّل تحديث supabase.sql في Supabase أولًا." : r.status === 404 ? "لم يعد هذا الحساب مسؤولًا." : "تعذر الحفظ. حاول مرة أخرى.");
   };
   $$("[data-rm]").forEach(b => b.onclick = async () => {
     if (!confirm("إزالة صلاحية المسؤول من هذا الحساب؟")) return;
@@ -592,7 +601,7 @@ function logNote(x) {
     case "edit_decide": return fp + (d.decision === "approve" ? "موافقة" : "رفض") + (d.note ? " — " + d.note : "");
     case "edit_request": return fp + (d.reason || "");
     case "settings_update": return fp + (d.state === "open" ? "مفتوحة" : "مغلقة") + (d.closeAt ? " · إغلاق تلقائي: " + logWhen(d.closeAt) : "") + (d.message ? " · " + d.message : "");
-    case "admin_add": case "admin_update": return (d.form ? formName(d.form) + " · " : "") + ((d.permissions || []).map(k => (PERM_L[k] || [k])[0]).join("، ") || "بلا صلاحيات") + " · " + (Array.isArray(d.colleges) ? d.colleges.map(CSHORT).join("، ") : "كل الكليات");
+    case "admin_add": case "admin_update": return (Array.isArray(d.forms) && d.forms.length ? d.forms.map(formName).join("، ") + " · " : (d.form ? formName(d.form) + " · " : "")) + ((d.permissions || []).map(k => (PERM_L[k] || [k])[0]).join("، ") || "بلا صلاحيات") + " · " + (Array.isArray(d.colleges) ? d.colleges.map(CSHORT).join("، ") : "كل الكليات");
     case "profile_update": return [d.name && "الاسم", d.password && "كلمة المرور"].filter(Boolean).join("، ");
     case "form_ack": return d.mode === "edit" ? "تعديل واحد مسموح" : "إرسال أول";
     case "form_submit": case "form_edit": return fp + (d.fields ? d.fields + " إجابة" : "");

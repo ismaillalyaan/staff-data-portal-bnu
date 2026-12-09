@@ -25,7 +25,7 @@ function renderHome(box) {
   const cards = FORMS_INFO.map(f => `<article class="pcard"><div class="pc-ic"><svg viewBox="0 0 24 24" width="30" height="30" fill="currentColor" aria-hidden="true">${f.icon}</svg></div>
     <span class="pc-tag">${f.tag}</span><h3>${f.title}</h3><p>${f.desc}</p><div class="pc-f">${chipFor(f)}<a class="btn" href="${f.href}">${USER && OV && OV[f.k] && OV[f.k].count ? "فتح الاستمارة" : "ابدأ التعبئة"}</a></div></article>`).join("");
   const cta = USER
-    ? `<a class="btn" href="#account">حسابي</a>${IS_ADM ? `<a class="btn ghost light" href="${adminHref()}">${ADM_FORM === "all" ? "لوحات الإدارة" : "لوحة الإدارة"}</a>` : ""}`
+    ? `<a class="btn" href="#account">حسابي</a>${IS_ADM ? `<a class="btn ghost light" href="${adminHref()}">${hasMultiAdmin() ? "لوحات الإدارة" : "لوحة الإدارة"}</a>` : ""}`
     : '<a class="btn" href="#login">تسجيل الدخول</a><a class="btn ghost light" href="#signup">إنشاء حساب</a>';
   box.innerHTML = `<section class="hero2"><div class="container"><span class="eyebrow">Benha National University · Data Platform</span>
     <h1>منصة بيانات جامعة بنها الأهلية</h1>
@@ -42,7 +42,8 @@ function renderAccountPage(box) {
   renderProfile($("#pfBox"));
 }
 function renderAdminLinks(box) {
-  box.innerHTML = `<section class="band"><div class="container"><h1>لوحات الإدارة</h1></div></section><div class="container"><div class="pgrid" style="margin-top:30px">${FORMS_INFO.map(f => `<article class="pcard"><h3>${f.title}</h3><div class="pc-f"><a class="btn" href="${f.k === "staff" ? "/staff/#admin" : f.href + "#admin"}">فتح لوحة الإدارة</a></div></article>`).join("")}</div></div>`;
+  const allowed = FORMS_INFO.filter(f => canAdminForm(f.k));
+  box.innerHTML = `<section class="band"><div class="container"><h1>لوحات الإدارة</h1></div></section><div class="container"><div class="pgrid" style="margin-top:30px">${allowed.map(f => `<article class="pcard"><h3>${f.title}</h3><div class="pc-f"><a class="btn" href="${f.k === "staff" ? "/staff/#admin" : f.href + "#admin"}">فتح لوحة الإدارة</a></div></article>`).join("")}</div></div>`;
 }
 function renderAuthPage(box, view) {
   box.innerHTML = `<section class="band"><div class="container"><h1 id="authTitle">تسجيل الدخول</h1></div></section><div class="container"><div class="auth-card authbox" id="authBody"></div></div>`;
@@ -62,7 +63,7 @@ async function route() {
     if (h === "admin" || h.indexOf("admin") === 0) {
       if (!USER) { location.hash = "#login"; return; }
       if (!IS_ADM) { location.replace("/"); return; }
-      if (ADM_FORM !== "all") { location.replace(adminHref()); return; } // a normal admin: straight to his own form
+      if (!hasMultiAdmin()) { location.replace(adminHref()); return; } // single-form admin: straight to their own form
       renderAdminLinks(app); return;
     }
     renderHome(app); return;

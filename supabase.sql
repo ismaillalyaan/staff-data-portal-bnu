@@ -135,7 +135,10 @@ alter table public.form_entries enable row level security;
 alter table public.form_edit_requests enable row level security;
 alter table public.form_settings enable row level security;
 
--- Each non-owner admin manages exactly one form (staff|labs|faculty); the owner manages all.
+-- An admin can manage one or more forms (staff, labs, faculty); the owner manages all.
 alter table public.admins add column if not exists form text not null default 'staff';
 alter table public.admins drop constraint if exists admins_form_check;
 alter table public.admins add constraint admins_form_check check (form in ('staff','labs','faculty'));
+alter table public.admins add column if not exists forms text[];
+alter table public.admins drop constraint if exists admins_forms_check;
+alter table public.admins add constraint admins_forms_check check (forms is null or forms <@ array['staff','labs','faculty']);

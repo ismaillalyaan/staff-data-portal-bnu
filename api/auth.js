@@ -68,7 +68,7 @@ async function me(req, res) {
   // An admin who is already signed in does not sign in again for the admin panel:
   // the admin cookie is issued from the user session (api/admin.js still re-checks public.admins on every request).
   const extra = admin && L.adminCookieUid(req) !== uid ? { "Set-Cookie": [L.makeCookie(uid, ADMIN_SESSION_SEC)] } : undefined;
-  return L.send(res, 200, { user: pub(p), response, status, edit, admin, adminForm: ai ? ai.form : null }, extra);
+  return L.send(res, 200, { user: pub(p), response, status, edit, admin, adminForm: ai ? ai.form : null, adminForms: ai ? ai.forms : [] }, extra);
 }
 
 // User asks for permission to edit a response they already submitted.

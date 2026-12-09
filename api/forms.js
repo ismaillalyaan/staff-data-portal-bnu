@@ -199,16 +199,20 @@ async function allRows(table, sel, order, filter) {
   return out;
 }
 async function listAdmins() {
-  const r = await S.db("admins?select=user_id,role,permissions,colleges,form,created_at&order=created_at.asc");
+  const r = await S.db("admins?select=*&order=created_at.asc");
   if (!r.ok) throw new Error("admins read failed");
   const people = {};
   for (const p of await chunked("profiles", "id", r.j.map(x => x.user_id), "id,full_name,email")) people[p.id] = p;
-  return r.j.map(x => ({
-    id: x.user_id, role: x.role, createdAt: x.created_at, form: x.role === "owner" ? "all" : (L.FORM_KEYS.includes(x.form) ? x.form : "staff"),
-    permissions: x.role === "owner" ? L.PERMS.slice() : (x.permissions || []),
-    colleges: x.role === "owner" || !Array.isArray(x.colleges) ? null : x.colleges,
-    name: (people[x.user_id] || {}).full_name || "—", email: (people[x.user_id] || {}).email || ""
-  }));
+  return r.j.map(x => {
+    const forms = L.formsOfRow(x);
+    return {
+      id: x.user_id, role: x.role, createdAt: x.created_at,
+      form: x.role === "owner" ? "all" : (forms.length > 1 ? "multi" : forms[0]), forms,
+      permissions: x.role === "owner" ? L.PERMS.slice() : (x.permissions || []),
+      colleges: x.role === "owner" || !Array.isArray(x.colleges) ? null : x.colleges,
+      name: (people[x.user_id] || {}).full_name || "—", email: (people[x.user_id] || {}).email || ""
+    };
+  });
 }
 function readGrant(b) {
   if (!Array.isArray(b.permissions) || b.permissions.length > 20) return null;
@@ -220,9 +224,14 @@ function readGrant(b) {
     colleges = [...new Set(b.colleges.map(String))];
     if (!colleges.every(c => COLLEGES.includes(c))) return null;
   }
-  const tf = b.targetForm != null ? b.targetForm : b.form;
-  const form = L.FORM_KEYS.includes(tf) ? tf : "staff";
-  return { permissions, colleges, form };
+  let forms = [];
+  if (Array.isArray(b.forms)) forms = [...new Set(b.forms.map(String).filter(f => L.FORM_KEYS.includes(f)))];
+  else {
+    const tf = b.targetForm != null ? b.targetForm : b.form;
+    if (L.FORM_KEYS.includes(tf)) forms = [tf];
+  }
+  if (!forms.length) return null;
+  return { permissions, colleges, forms, form: forms[0] };
 }
 
 // Admin view of one form: entries, people, requests, settings, and (for owner) admins.
@@ -377,9 +386,13 @@ async function adminAct(req, res, b, me) {
     const ex = await S.db("admins?user_id=eq." + enc(p.j[0].id) + "&select=user_id&limit=1");
     if (!ex.ok) return L.send(res, 502, { ok: false });
     if (ex.j[0]) return L.send(res, 409, { ok: false, error: "already_admin" });
-    const ins = await S.db("admins", { method: "POST", headers: { Prefer: "return=minimal" }, body: { user_id: p.j[0].id, role: "admin", permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    let ins = await S.db("admins", { method: "POST", headers: { Prefer: "return=minimal" }, body: { user_id: p.j[0].id, role: "admin", permissions: grant.permissions, colleges: grant.colleges, form: grant.form, forms: grant.forms } });
+    if (!ins.ok && ins.status === 400) {
+      if (grant.forms.length > 1) return L.send(res, 400, { ok: false, error: "need_migration" });
+      ins = await S.db("admins", { method: "POST", headers: { Prefer: "return=minimal" }, body: { user_id: p.j[0].id, role: "admin", permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    }
     if (!ins.ok) return L.send(res, 502, { ok: false });
-    await L.logEvent(req, { uid: me.uid, action: "admin_add", target: p.j[0].id, targetEmail: email, detail: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    await L.logEvent(req, { uid: me.uid, action: "admin_add", target: p.j[0].id, targetEmail: email, detail: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form, forms: grant.forms } });
     return L.send(res, 200, { ok: true, admins: await listAdmins() });
   }
   if (act === "form_updateadmin") {
@@ -388,10 +401,14 @@ async function adminAct(req, res, b, me) {
     if (!UUID.test(id)) return L.send(res, 400, { ok: false });
     const grant = readGrant(b);
     if (!grant) return L.send(res, 400, { ok: false, error: "bad_grant" });
-    const u = await S.db("admins?user_id=eq." + enc(id) + "&role=eq.admin&select=user_id", { method: "PATCH", headers: { Prefer: "return=representation" }, body: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    let u = await S.db("admins?user_id=eq." + enc(id) + "&role=eq.admin&select=user_id", { method: "PATCH", headers: { Prefer: "return=representation" }, body: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form, forms: grant.forms } });
+    if (!u.ok && u.status === 400) {
+      if (grant.forms.length > 1) return L.send(res, 400, { ok: false, error: "need_migration" });
+      u = await S.db("admins?user_id=eq." + enc(id) + "&role=eq.admin&select=user_id", { method: "PATCH", headers: { Prefer: "return=representation" }, body: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    }
     if (!u.ok) return L.send(res, 502, { ok: false });
     if (!Array.isArray(u.j) || !u.j.length) return L.send(res, 404, { ok: false, error: "not_found" });
-    await L.logEvent(req, { uid: me.uid, action: "admin_update", target: id, detail: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
+    await L.logEvent(req, { uid: me.uid, action: "admin_update", target: id, detail: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form, forms: grant.forms } });
     return L.send(res, 200, { ok: true, admins: await listAdmins() });
   }
   if (act === "form_removeadmin") {
@@ -594,7 +611,7 @@ module.exports = async (req, res) => {
       if (action === "admin") {
         const me = await L.adminOf(req);
         if (!me) return L.send(res, 401, { ok: false });
-        if (!L.canForm(me, form)) return L.send(res, 403, { ok: false, error: "forbidden_form", form: me.form });
+        if (!L.canForm(me, form)) return L.send(res, 403, { ok: false, error: "forbidden_form", form: me.form, forms: me.forms });
         return await getAdmin(req, res, form, me);
       }
       return L.send(res, 400, { ok: false });
