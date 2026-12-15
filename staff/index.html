@@ -788,7 +788,7 @@ function progress(){
   const vis=ALL.filter(q=>q.req&&visible(q)), done=vis.filter(q=>{const v=val(q);return Array.isArray(v)?v.length:v;});
   $("#bar").style.width=(vis.length?Math.round(done.length/vis.length*100):0)+"%";
 }
-$("#next").onclick=()=>{if(validateSection(cur))go(cur+1);};
+$("#next").onclick=()=>{if(PREVIEWING||canStaffPreview()||validateSection(cur))go(cur+1);};
 $("#back").onclick=()=>go(cur-1);
 form.addEventListener("input",e=>{const t=e.target; if(t&&t.matches&&t.matches("input[inputmode=numeric],input[type=tel]")){const n=toEn(t.value); if(n!==t.value) t.value=n;}},true);
 form.addEventListener("input",refresh); form.addEventListener("change",refresh);
@@ -808,6 +808,7 @@ function csvOf(list){
 const labelMap=()=>Object.fromEntries(ALL.map(q=>[q.key,(q.n?q.n+". ":"")+q.label]));
 
 $("#send").onclick=async()=>{
+  if(PREVIEWING){go2("account");return;}
   if(cur!==SECTIONS.length-1) return;
   const fm=t=>{const m=$("#fmsg"); if(m) m.textContent=t||"";}; fm("");
   if($("#hp").value) return;
@@ -1128,7 +1129,8 @@ const PERM_L={
   data:["البيانات والتحليلات","عرض لوحة المؤشرات وتصدير الاستجابات"],
   requests:["طلبات التعديل","مراجعة طلبات تعديل الاستمارات والموافقة عليها أو رفضها"],
   settings:["إعدادات الاستمارة","فتح الاستمارة وإغلاقها وجدولة الإغلاق التلقائي"],
-  passwords:["كلمات المرور","إعادة تعيين كلمات مرور المستخدمين"]
+  passwords:["كلمات المرور","إعادة تعيين كلمات مرور المستخدمين"],
+  preview:["معاينة الاستمارة","تصفح جميع أقسام الاستمارة دون تعبئة الحقول الإلزامية"]
 };
 const has=p=>!!(ADM.me&&ADM.me.permissions&&ADM.me.permissions.includes(p));
 const isOwner=()=>!!(ADM.me&&ADM.me.role==="owner");
@@ -1661,9 +1663,10 @@ function grantForm(p,g){
     <p class="hint" style="margin:8px 0 0">يمكن إسناد استمارة واحدة أو أكثر للمسؤول. المالك وحده يدير جميع الاستمارات وإدارة المسؤولين.</p></fieldset>
   <fieldset class="gf"><legend>الصلاحيات</legend>
     <div class="gf-pre"><span>قوالب:</span>
-      <button type="button" class="adm-pill" data-pre="${p}" data-set="data,requests,settings,passwords">صلاحيات كاملة</button>
+      <button type="button" class="adm-pill" data-pre="${p}" data-set="data,requests,settings,passwords,preview">صلاحيات كاملة</button>
       <button type="button" class="adm-pill" data-pre="${p}" data-set="requests">مراجع طلبات</button>
       <button type="button" class="adm-pill" data-pre="${p}" data-set="data">محلل بيانات</button>
+      <button type="button" class="adm-pill" data-pre="${p}" data-set="preview">معاينة فقط</button>
       <button type="button" class="adm-pill" data-pre="${p}" data-set="">مسح</button></div>
     ${Object.keys(PERM_L).map(k=>`<label class="gf-opt"><input type="checkbox" name="${p}perm" value="${k}" ${g.permissions.includes(k)?"checked":""}><span><b>${PERM_L[k][0]}</b><small>${PERM_L[k][1]}</small></span></label>`).join("")}
   </fieldset>
@@ -1883,8 +1886,9 @@ addEventListener("hashchange",()=>{route();window.scrollTo(0,0);});
 
 
 /* ===== الحسابات: تسجيل وتحقق بالكود وصفحة المستخدم ===== */
-let ADM_FORM=null, ADM_FORMS=[], EDIT=null, IS_ADM_USER=false, USER=null, MYRESP=null, STATUS={open:true,message:""}, ME_READY=false, CFGERR=false, EDITING=false, curHash="", resendAt=0, rsTimer=0;
+let ADM_FORM=null, ADM_FORMS=[], PREVIEW_FORMS=[], EDIT=null, IS_ADM_USER=false, USER=null, MYRESP=null, STATUS={open:true,message:""}, ME_READY=false, CFGERR=false, EDITING=false, PREVIEWING=false, curHash="", resendAt=0, rsTimer=0;
 const canStaffAdmin=()=>IS_ADM_USER&&(ADM_FORM==="all"||ADM_FORMS.includes("staff"));
+const canStaffPreview=()=>PREVIEW_FORMS.includes("staff");
 let PEND="";
 try{PEND=sessionStorage.getItem("pendEmail")||"";}catch(e){}
 const setPend=e=>{PEND=e||"";try{e?sessionStorage.setItem("pendEmail",e):sessionStorage.removeItem("pendEmail");}catch(x){}};
@@ -1895,8 +1899,8 @@ const aMsg=(id,t,ok)=>{const m=$("#"+id); if(!m) return; m.textContent=t||""; m.
 async function loadMe(){
   const r=await api("/api/auth");
   CFGERR=r.status===503;
-  if(r.status===200&&r.j){USER=r.j.user||null; MYRESP=r.j.response||null; STATUS=r.j.status||STATUS; EDIT=r.j.edit||null; IS_ADM_USER=!!r.j.admin; ADM_FORM=r.j.adminForm||null; ADM_FORMS=Array.isArray(r.j.adminForms)?r.j.adminForms:(ADM_FORM&&ADM_FORM!=="all"&&ADM_FORM!=="multi"?[ADM_FORM]:[]);}
-  else {USER=null; MYRESP=null; EDIT=null; IS_ADM_USER=false; ADM_FORM=null; ADM_FORMS=[];}
+  if(r.status===200&&r.j){USER=r.j.user||null; MYRESP=r.j.response||null; STATUS=r.j.status||STATUS; EDIT=r.j.edit||null; IS_ADM_USER=!!r.j.admin; ADM_FORM=r.j.adminForm||null; ADM_FORMS=Array.isArray(r.j.adminForms)?r.j.adminForms:(ADM_FORM&&ADM_FORM!=="all"&&ADM_FORM!=="multi"?[ADM_FORM]:[]); PREVIEW_FORMS=Array.isArray(r.j.previewForms)?r.j.previewForms:(ADM_FORM==="all"?["staff","labs","faculty"]:[]);}
+  else {USER=null; MYRESP=null; EDIT=null; IS_ADM_USER=false; ADM_FORM=null; ADM_FORMS=[]; PREVIEW_FORMS=[];}
   ME_READY=true; renderChrome();
 }
 function renderChrome(){
@@ -1920,6 +1924,7 @@ function routeApp(){
   if(h==="admin"||h.indexOf("admin/")===0) page="admin";
   else if(!ME_READY) page="boot";
   else if(!USER) page="auth";
+  else if(h==="preview"&&canStaffPreview()) page="form";
   // a submitted response is locked: the form opens again only while an approved edit request is waiting
   else if(h==="form"||h==="edit") page=(MYRESP&&!(EDIT&&EDIT.state==="approved"))?"account":"form";
   else page="account";
@@ -1929,7 +1934,7 @@ function routeApp(){
   if(page==="admin"){ if(lastPage!=="admin") adminInit(); else if(ADMIN) renderAdmin(); }
   if(page==="auth") renderAuth(h);
   if(page==="account") renderAccount();
-  if(page==="form"&&(lastPage!=="form"||curHash!==h)) enterForm();
+  if(page==="form"&&(lastPage!=="form"||curHash!==h)) enterForm(h==="preview");
   curHash=h; lastPage=page;
   renderChrome();
 }
@@ -1978,15 +1983,18 @@ function askOnce(edit){
     if(e.shiftKey&&i<=0){e.preventDefault();f[f.length-1].focus();} else if(!e.shiftKey&&i===f.length-1){e.preventDefault();f[0].focus();}
   };
 }
-function enterForm(){
+function enterForm(preview){
   form.hidden=false; $("#fnav").hidden=false; stepsEl.hidden=false; $(".bar").hidden=false; $("#done").hidden=true; $("#fmsg").textContent="";
   ALL.forEach(q=>form.querySelector(`.q[data-q="${q.key}"]`).classList.remove("bad"));
-  EDITING=!!MYRESP;
+  PREVIEWING=!!preview&&canStaffPreview();
+  EDITING=!PREVIEWING&&!!MYRESP;
   if(EDITING) fillForm(MYRESP.a); else form.reset();
-  maxStep=EDITING?SECTIONS.length-1:0; formOpened=EDITING?0:Date.now();
+  const free=PREVIEWING||canStaffPreview();
+  let bn=$("#prevNote"); if(free){if(!bn){bn=document.createElement("div");bn.id="prevNote";bn.className="adm-note";$("#formwrap").insertBefore(bn,stepsEl);}bn.textContent=PREVIEWING?"وضع المعاينة فقط: يمكنك تصفح جميع الأقسام بحرية دون تعبئة الحقول الإلزامية، ولن يتم إرسال أي بيانات.":"لديك صلاحية التصفح الحر: يمكنك التنقل بين الأقسام دون تعبئة الحقول الإلزامية.";}else if(bn)bn.remove();
+  maxStep=(EDITING||free)?SECTIONS.length-1:0; formOpened=(EDITING||PREVIEWING)?0:Date.now();
   refresh(); go(0);
-  $("#send").textContent=EDITING?"حفظ التعديلات":"إرسال الاستمارة";
-  if(!STATUS.open) showClosed(STATUS.message); else {$("#formwrap").hidden=false; $("#closedBox").hidden=true; askOnce(EDITING);}
+  $("#send").textContent=PREVIEWING?"إنهاء المعاينة":EDITING?"حفظ التعديلات":"إرسال الاستمارة";
+  if(!PREVIEWING&&!STATUS.open) showClosed(STATUS.message); else {$("#formwrap").hidden=false; $("#closedBox").hidden=true; if(!PREVIEWING) askOnce(EDITING);}
 }
 
 /* ---------- صفحات الدخول ---------- */
@@ -2102,7 +2110,7 @@ function renderAccount(){
        <details class="dd"><summary>تغيير كلمة المرور</summary><div style="padding:12px">${pwField("pfC","كلمة المرور الحالية","current-password")}${pwField("pfP","كلمة المرور الجديدة","new-password")}</div></details>
        <div class="amsg" id="pfM" role="status" style="margin-top:12px"></div>
        <div class="row" style="justify-content:flex-start"><button class="btn" id="pfB" type="submit">حفظ التعديلات</button><button class="btn ghost" id="outB" type="button">تسجيل الخروج</button></div>
-      </form>${canStaffAdmin()?'<div class="row" style="justify-content:flex-start;margin-top:14px"><a class="btn admbtn" href="#admin">الذهاب إلى لوحة الإدارة</a></div>':""}`)}
+      </form><div class="row" style="justify-content:flex-start;margin-top:14px">${canStaffAdmin()?'<a class="btn admbtn" href="#admin">الذهاب إلى لوحة الإدارة</a>':""}${canStaffPreview()?'<a class="btn ghost" href="#preview">معاينة الاستمارة (بدون تعبئة)</a>':""}</div>`)}
    </div>`;
   const v=$("#viewA"); if(v) v.onclick=()=>{const b=$("#ansBox"); b.hidden=!b.hidden; v.textContent=b.hidden?"عرض إجاباتي":"إخفاء الإجابات";};
   $$("[data-h]").forEach(b=>b.onclick=()=>{const d=$("#h"+b.dataset.h); d.hidden=!d.hidden; b.textContent=d.hidden?"عرض":"إخفاء";});

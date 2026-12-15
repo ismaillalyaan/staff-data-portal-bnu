@@ -271,7 +271,7 @@ module.exports = async (req, res) => {
         body: { user_id: p.j[0].id, role: "admin", permissions: grant.permissions, colleges: grant.colleges, form: grant.form, forms: grant.forms }
       });
       if (!ins.ok && ins.status === 400) {
-        if (grant.forms.length > 1) return L.send(res, 400, { ok: false, error: "need_migration" });
+        if (grant.forms.length > 1 || grant.permissions.includes("preview")) return L.send(res, 400, { ok: false, error: "need_migration" });
         ins = await S.db("admins", { method: "POST", headers: { Prefer: "return=minimal" }, body: { user_id: p.j[0].id, role: "admin", permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
       }
       if (!ins.ok) return L.send(res, 502, { ok: false });
@@ -290,7 +290,7 @@ module.exports = async (req, res) => {
         body: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form, forms: grant.forms }
       });
       if (!u.ok && u.status === 400) {
-        if (grant.forms.length > 1) return L.send(res, 400, { ok: false, error: "need_migration" });
+        if (grant.forms.length > 1 || grant.permissions.includes("preview")) return L.send(res, 400, { ok: false, error: "need_migration" });
         u = await S.db("admins?user_id=eq." + enc(id) + "&role=eq.admin&select=user_id", { method: "PATCH", headers: { Prefer: "return=representation" }, body: { permissions: grant.permissions, colleges: grant.colleges, form: grant.form } });
       }
       if (!u.ok) return L.send(res, 502, { ok: false });

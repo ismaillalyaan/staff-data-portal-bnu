@@ -70,7 +70,7 @@ function renderLanding(box) {
   box.innerHTML = head + `<div class="container">${intro}${closedBox}
     <div class="done-box"><h2>${DEF.multi ? "المعامل التي سجّلتها" : "حالة استمارتك"}${DEF.multi && list.length ? ` (${list.length})` : ""}</h2>
     ${list.length ? list.map(entry).join("") : `<p class="lead">${closed ? "لم تُرسل أي استمارة." : "لم تُرسل أي استمارة حتى الآن."}</p>`}
-    <div class="row" style="justify-content:flex-start;margin-top:14px">${addBtn}${canAdminForm(FORM) ? '<a class="btn ghost" href="#admin">لوحة الإدارة</a>' : ""}</div></div></div></div>`;
+    <div class="row" style="justify-content:flex-start;margin-top:14px">${addBtn}${canPreviewForm(FORM) ? '<a class="btn ghost" href="#preview">معاينة الاستمارة (بدون تعبئة)</a>' : ""}${canAdminForm(FORM) ? '<a class="btn ghost" href="#admin">لوحة الإدارة</a>' : ""}</div></div></div></div>`;
   $$("[data-view]", box).forEach(b => b.onclick = () => { const d = $("#v" + b.dataset.view); d.hidden = !d.hidden; b.textContent = d.hidden ? "عرض الإجابات" : "إخفاء الإجابات"; });
   $$("[data-ask]", box).forEach(b => b.onclick = () => { $("#ask" + b.dataset.ask).hidden = false; b.hidden = true; });
   $$("[data-send]", box).forEach(b => b.onclick = async () => {
@@ -108,22 +108,23 @@ function askOnce(host, edit, onBack) {
   ck.focus();
 }
 
-function renderFormPage(box, entryId) {
+function renderFormPage(box, entryId, preview) {
   const entry = entryId ? MINE.entries.find(e => e.id === entryId) : null;
-  const editing = !!entry;
+  const editing = !!entry, freeNav = !!preview || canPreviewForm(FORM);
   const secs = DEF.sections;
+  const prevNote = freeNav ? `<div class="adm-note">${preview ? "وضع المعاينة فقط: يمكنك تصفح جميع الأقسام بحرية دون تعبئة الحقول الإلزامية، ولن يتم إرسال أي بيانات." : "لديك صلاحية التصفح الحر: يمكنك التنقل بين الأقسام دون تعبئة الحقول الإلزامية."}</div>` : "";
   box.innerHTML = `<section class="band"><div class="container">${titleHtml()}</div></section>
-   <div class="container"><div class="whoami"><span class="wav">${esc(initial(USER.first))}</span><span class="wtx"><b>${esc(USER.name)}</b><small>${esc(USER.email)}</small></span><span class="wst">${editing ? "تعديل استمارة مُرسلة" : (DEF.multi ? "تسجيل معمل جديد" : "استمارة جديدة")}</span></div></div>
-   <div class="container"><div class="formwrap" id="formwrap">
+   <div class="container"><div class="whoami"><span class="wav">${esc(initial(USER.first))}</span><span class="wtx"><b>${esc(USER.name)}</b><small>${esc(USER.email)}</small></span><span class="wst">${preview ? "معاينة الاستمارة" : editing ? "تعديل استمارة مُرسلة" : (DEF.multi ? "تسجيل معمل جديد" : "استمارة جديدة")}</span></div></div>
+   <div class="container"><div class="formwrap" id="formwrap">${prevNote}
     <div class="steps" id="steps"></div><div class="bar"><i id="bar"></i></div>
     <form id="f" novalidate></form>
     <div class="hpw" aria-hidden="true"><label for="hp">اترك هذا الحقل فارغًا</label><input id="hp" type="text" tabindex="-1" autocomplete="off"></div>
     <p class="amsg" id="fmsg" role="alert"></p>
-    <div class="fnav"><button type="button" class="btn ghost" id="back" hidden>السابق</button><button type="button" class="btn" id="next">التالي</button><button type="button" class="btn" id="send" hidden>${editing ? "حفظ التعديلات" : "إرسال"}</button></div>
+    <div class="fnav"><button type="button" class="btn ghost" id="back" hidden>السابق</button><button type="button" class="btn" id="next">التالي</button>${preview ? '<a class="btn ghost" id="send" href="#" hidden>إنهاء المعاينة</a>' : `<button type="button" class="btn" id="send" hidden>${editing ? "حفظ التعديلات" : "إرسال"}</button>`}</div>
     <div id="done" hidden></div>
     <p class="note">الحقول التي تحمل علامة <span class="req">*</span> إلزامية.</p></div></div>`;
   const form = $("#f"), stepsEl = $("#steps"), ALL = [];
-  let cur = 0, maxStep = editing ? secs.length - 1 : 0;
+  let cur = 0, maxStep = (editing || freeNav) ? secs.length - 1 : 0;
 
   const field = q => {
     const nm = "q" + q.id, o = q.opts || [];
@@ -278,20 +279,20 @@ function renderFormPage(box, entryId) {
   });
   form.addEventListener("input", e => { const w = e.target.closest(".q"); if (w && w.classList.contains("bad")) check(byKey(w.dataset.q)); });
   form.addEventListener("submit", e => e.preventDefault());
-  $("#next").onclick = () => { if (validateSection(cur)) go(cur + 1); };
+  $("#next").onclick = () => { if (freeNav || validateSection(cur)) go(cur + 1); };
   $("#back").onclick = () => go(cur - 1);
 
   // prefill: the person's name / email, and for labs the contact section of their previous lab
   if (entry) fill(entry.a);
-  else {
+  else if (!preview && MINE) {
     const pre = {};
-    Object.entries(DEF.prefill || {}).forEach(([id, k]) => { if (MINE.profile[k]) pre[id] = MINE.profile[k]; });
-    if (DEF.multi && MINE.entries.length) { const last = MINE.entries[MINE.entries.length - 1].a; DEF.sections[0].qs.forEach(q => { if (last[q.id] != null) pre[q.id] = last[q.id]; }); }
+    Object.entries(DEF.prefill || {}).forEach(([id, k]) => { if (MINE.profile && MINE.profile[k]) pre[id] = MINE.profile[k]; });
+    if (DEF.multi && MINE.entries && MINE.entries.length) { const last = MINE.entries[MINE.entries.length - 1].a; DEF.sections[0].qs.forEach(q => { if (last[q.id] != null) pre[q.id] = last[q.id]; }); }
     fill(pre);
   }
   refresh(); go(0);
   const opened = Date.now();
-  $("#send").onclick = async () => {
+  if (!preview) $("#send").onclick = async () => {
     for (let i = 0; i < secs.length; i++) if (!validateSection(i)) { go(i); validateSection(i); aMsg("fmsg", "راجع الحقول المطلوبة في هذا القسم."); return; }
     if ($("#hp").value || (!editing && Date.now() - opened < 4000)) { aMsg("fmsg", "أعد المحاولة بعد لحظات."); return; }
     aMsg("fmsg", ""); const btn = $("#send"); btn.disabled = true;
@@ -310,6 +311,6 @@ function renderFormPage(box, entryId) {
     if (r.status === 403 || r.status === 409) { await loadMineData(); }
     aMsg("fmsg", r.j && r.j.closed ? (r.j.message || REASON.closed) : reasonText(r));
   };
-  if (!MINE.status.open) { $("#formwrap").innerHTML = `<div class="done-box"><h2>الاستمارة مغلقة</h2><p class="lead">${esc(MINE.status.message || REASON.closed)}</p></div>`; return; }
-  askOnce(box, editing, () => { location.hash = ""; });
+  if (!preview && !MINE.status.open) { $("#formwrap").innerHTML = `<div class="done-box"><h2>الاستمارة مغلقة</h2><p class="lead">${esc(MINE.status.message || REASON.closed)}</p></div>`; return; }
+  if (!preview) askOnce(box, editing, () => { location.hash = ""; });
 }

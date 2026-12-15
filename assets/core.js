@@ -19,14 +19,15 @@ async function api(path, body) {
 }
 
 /* ---------- session ---------- */
-let USER = null, IS_ADM = false, ADM_FORM = null, ADM_FORMS = [], CFGERR = false, ME_READY = false;
+let USER = null, IS_ADM = false, ADM_FORM = null, ADM_FORMS = [], PREVIEW_FORMS = [], CFGERR = false, ME_READY = false;
 async function loadMe() {
   const r = await api("/api/auth");
   CFGERR = r.status === 503;
   if (r.status === 200 && r.j) {
     USER = r.j.user || null; IS_ADM = !!r.j.admin; ADM_FORM = r.j.adminForm || null;
     ADM_FORMS = Array.isArray(r.j.adminForms) ? r.j.adminForms : (ADM_FORM && ADM_FORM !== "all" && ADM_FORM !== "multi" ? [ADM_FORM] : []);
-  } else { USER = null; IS_ADM = false; ADM_FORM = null; ADM_FORMS = []; }
+    PREVIEW_FORMS = Array.isArray(r.j.previewForms) ? r.j.previewForms : (ADM_FORM === "all" ? ["staff", "labs", "faculty"] : []);
+  } else { USER = null; IS_ADM = false; ADM_FORM = null; ADM_FORMS = []; PREVIEW_FORMS = []; }
   ME_READY = true; renderChrome();
 }
 function renderChrome() {
@@ -43,8 +44,9 @@ function adminHref() {
   return (f === "staff" ? "/staff/" : "/" + f + "/") + "#admin";
 }
 const canAdminForm = f => IS_ADM && (ADM_FORM === "all" || ADM_FORMS.includes(f));
+const canPreviewForm = f => PREVIEW_FORMS.includes(f);
 const go2 = h => { if (location.hash === "#" + h) route(); else location.hash = h; };
-async function doLogout() { await api("/api/auth", { action: "logout" }); USER = null; IS_ADM = false; ADM_FORM = null; ADM_FORMS = []; renderChrome(); if (FORM) location.href = "/#login"; else go2("login"); }
+async function doLogout() { await api("/api/auth", { action: "logout" }); USER = null; IS_ADM = false; ADM_FORM = null; ADM_FORMS = []; PREVIEW_FORMS = []; renderChrome(); if (FORM) location.href = "/#login"; else go2("login"); }
 
 /* ---------- small UI helpers ---------- */
 const aMsg = (id, t, ok) => { const m = $("#" + id); if (!m) return; m.textContent = t || ""; m.classList.toggle("ok", !!ok); };

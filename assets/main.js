@@ -76,6 +76,7 @@ async function route() {
     }
     renderAdminPage(app); return;
   }
+  if (h === "preview" && USER && canPreviewForm(FORM)) { renderFormPage(app, null, true); return; }
   const em = /^edit\/([0-9a-f-]{36})$/i.exec(h);
   if ((h === "form" || em) && USER && MINE) {
     if (em && MINE.entries.some(e => e.id === em[1] && e.edit.state === "approved")) { renderFormPage(app, em[1]); return; }

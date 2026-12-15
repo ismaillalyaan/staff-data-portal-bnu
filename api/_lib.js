@@ -146,7 +146,7 @@ const adminCookieUid = req => readSigned(req, COOKIE, "adm");
 // Admin check: valid admin cookie AND the account is still listed in public.admins.
 // Returns { uid, role } or null.
 // Permissions an admin can be given. The owner always has all of them and sees every college.
-const PERMS = ["data", "requests", "settings", "passwords"];
+const PERMS = ["data", "requests", "settings", "passwords", "preview"];
 const FORM_KEYS = ["staff", "labs", "faculty"];
 function formsOfRow(row) {
   if (!row) return [];
@@ -184,8 +184,10 @@ async function adminInfo(uid) {
   const r = await sb().db("admins?user_id=eq." + encodeURIComponent(uid) + "&select=*&limit=1");
   const row = r.ok && Array.isArray(r.j) && r.j[0];
   if (!row) return null;
-  const forms = formsOfRow(row);
-  return { role: row.role, forms, form: row.role === "owner" ? "all" : (forms.length > 1 ? "multi" : forms[0]) };
+  const owner = row.role === "owner", forms = formsOfRow(row);
+  const perms = owner ? PERMS.slice() : (Array.isArray(row.permissions) ? row.permissions.filter(p => PERMS.includes(p)) : []);
+  const previewForms = owner || perms.includes("preview") ? forms.slice() : [];
+  return { role: row.role, forms, previewForms, form: owner ? "all" : (forms.length > 1 ? "multi" : forms[0]) };
 }
 async function isAdminUser(uid) {
   const r = await sb().db("admins?user_id=eq." + encodeURIComponent(uid) + "&select=role&limit=1");

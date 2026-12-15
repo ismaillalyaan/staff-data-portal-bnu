@@ -26,7 +26,8 @@ const PERM_L = {
   data: ["البيانات والتحليلات", "عرض لوحة المؤشرات والمستخدمين وتصدير الاستجابات"],
   requests: ["طلبات التعديل", "مراجعة طلبات تعديل الاستمارات والموافقة عليها أو رفضها"],
   settings: ["إعدادات الاستمارة", "فتح الاستمارة وإغلاقها وجدولة الإغلاق التلقائي"],
-  passwords: ["كلمات المرور", "إعادة تعيين كلمات مرور المستخدمين"]
+  passwords: ["كلمات المرور", "إعادة تعيين كلمات مرور المستخدمين"],
+  preview: ["معاينة الاستمارة", "تصفح جميع أقسام الاستمارة دون تعبئة الحقول الإلزامية"]
 };
 const FORM_L = [["staff", "استمارة الهيئة المعاونة"], ["labs", "استمارة حصر المعامل"], ["faculty", "استمارة أعضاء هيئة التدريس"]];
 const formName = k => k === "all" ? "كل الاستمارات" : ((FORM_L.find(x => x[0] === k) || [])[1] || k);
@@ -533,9 +534,10 @@ function grantForm(p, g) {
     <p class="hint" style="margin:8px 0 0">يمكن إسناد استمارة واحدة أو أكثر للمسؤول. المالك وحده يدير جميع الاستمارات وإدارة المسؤولين.</p></fieldset>
   <fieldset class="gf"><legend>الصلاحيات</legend>
     <div class="gf-pre"><span>قوالب:</span>
-      <button type="button" class="adm-pill" data-pre="${p}" data-set="data,requests,settings,passwords">صلاحيات كاملة</button>
+      <button type="button" class="adm-pill" data-pre="${p}" data-set="data,requests,settings,passwords,preview">صلاحيات كاملة</button>
       <button type="button" class="adm-pill" data-pre="${p}" data-set="requests">مراجع طلبات</button>
       <button type="button" class="adm-pill" data-pre="${p}" data-set="data">محلل بيانات</button>
+      <button type="button" class="adm-pill" data-pre="${p}" data-set="preview">معاينة فقط</button>
       <button type="button" class="adm-pill" data-pre="${p}" data-set="">مسح</button></div>
     ${Object.keys(PERM_L).map(k => `<label class="gf-opt"><input type="checkbox" name="${p}perm" value="${k}" ${g.permissions.includes(k) ? "checked" : ""}><span><b>${PERM_L[k][0]}</b><small>${PERM_L[k][1]}</small></span></label>`).join("")}
   </fieldset>
