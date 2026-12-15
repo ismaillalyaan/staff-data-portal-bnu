@@ -63,6 +63,8 @@ dl.ans dd{margin:2px 0 0;color:var(--ink);overflow-wrap:anywhere}
 .rep{display:grid;gap:14px;margin-top:12px}
 .repi{border:1px solid var(--line);border-radius:var(--r);padding:12px 14px 14px;background:var(--soft);display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:0}
 .repi legend{padding:0 8px;font-weight:700;color:var(--title)}
+.trl-cat{margin-top:8px;padding:8px 12px;border-radius:var(--r);background:var(--soft);border-inline-start:3px solid var(--accent);font-size:.9rem;color:var(--navy)}
+.trl-cat b{color:var(--accent-d)}
 
 /* admin analytics */
 .adm-tools{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-top:6px}

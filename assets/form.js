@@ -16,11 +16,15 @@ async function loadMineData() {
 const allQs = def => def.sections.flatMap(s => s.qs);
 const qById = (def, id) => allQs(def).find(q => q.id === String(id));
 // one answer as plain text (lines separated by \n); also used by the CSV export
-function fmtVal(q, v) {
+function fmtVal(q, v, a) {
   if (q.type === "group") return v && typeof v === "object" ? q.fields.filter(f => v[f.k]).map(f => f.label + ": " + v[f.k]).join("\n") : String(v || "");
   if (q.type === "repeat") {
     if (!v || typeof v !== "object") return String(v || "");
     return ["العدد: " + v.n].concat((v.items || []).map((it, i) => (i + 1) + ") " + q.fields.map(f => it[f.k]).filter(Boolean).join(" — "))).join("\n");
+  }
+  if (q.groupMap && v) {
+    const cat = (a && q.groupKey && a[q.groupKey]) || q.groupMap[v] || "";
+    return cat ? cat + "\n(" + v + ")" : String(v);
   }
   return Array.isArray(v) ? v.join("\n") : String(v == null ? "" : v);
 }
@@ -29,7 +33,7 @@ const titleHtml = () => `<h1>${esc(DEF.title)}</h1>` + (DEF.subtitle || []).map(
 function ansHtml(def, a) {
   const rows = allQs(def).filter(q => a[q.id] != null && a[q.id] !== "" && !(Array.isArray(a[q.id]) && !a[q.id].length));
   if (!rows.length) return '<p class="hint">لا توجد إجابات.</p>';
-  return '<dl class="ans">' + rows.map(q => `<div><dt>${esc(q.label)}</dt><dd>${esc(fmtVal(q, a[q.id])).replace(/\n/g, "<br>")}</dd></div>`).join("") + "</dl>";
+  return '<dl class="ans">' + rows.map(q => `<div><dt>${esc(q.label)}</dt><dd>${esc(fmtVal(q, a[q.id], a)).replace(/\n/g, "<br>")}</dd></div>`).join("") + "</dl>";
 }
 
 /* ---------- landing: introduction and my entries ---------- */
@@ -129,7 +133,8 @@ function renderFormPage(box, entryId) {
       case "number": return `<input type="text" name="${nm}" inputmode="numeric" dir="ltr" style="text-align:right" autocomplete="off">`;
       case "date": return `<input type="date" name="${nm}">`;
       case "textarea": return `<textarea name="${nm}"></textarea>`;
-      case "select": return `<select name="${nm}"><option value="">اختر…</option>${o.map(x => `<option>${esc(x)}</option>`).join("")}</select>`;
+      case "select": return `<select name="${nm}"><option value="">اختر…</option>${o.map(x => `<option value="${esc(x)}">${esc(x)}</option>`).join("")}</select>` +
+        (q.groupMap ? `<div class="trl-cat" data-gmap="${esc(q.id)}" hidden></div>` : "");
       case "radio": return o.map(x => `<label class="opt"><input type="radio" name="${nm}" value="${esc(x)}"><span>${esc(x)}</span></label>`).join("");
       case "checks": return o.map(x => `<label class="opt"><input type="checkbox" name="${nm}" value="${esc(x)}"><span>${esc(x)}</span></label>`).join("") +
         (o.includes("أخرى") ? `<input type="text" class="other" name="${nm}_other" placeholder="حدد…" hidden>` : "");
@@ -189,6 +194,10 @@ function renderFormPage(box, entryId) {
       }
       const ot = form.querySelector(`[name="q${q.id}_other"]`);
       if (ot) { const c = form.querySelector(`[name="q${q.id}"][value="أخرى"]`); ot.hidden = !(c && c.checked); }
+      if (q.groupMap) {
+        const gm = w.querySelector(`[data-gmap="${q.id}"]`), cat = q.groupMap[val(q)] || "";
+        if (gm) { gm.hidden = !cat; gm.innerHTML = cat ? `التصنيف المقابل: <b>${esc(cat)}</b>` : ""; }
+      }
       if (q.type === "multiselect") { const v = val(q); w.querySelector("summary").textContent = v.length ? v.join("، ") : "اختر من القائمة…"; }
     });
     let k = 0; ALL.forEach(q => { const w = qEl(q); if (!w.hidden) { k++; w.querySelector(".n").textContent = k; } });
@@ -211,7 +220,7 @@ function renderFormPage(box, entryId) {
         const no = (f.req && !x) || (x && f.type === "url" && !/^(https?:\/\/|www\.|10\.\d{4,}\/)\S+$/i.test(x));
         e.classList.toggle("er", !!no); if (no) badIn = true;
       }));
-      if (badIn) m = "أكمل بيانات كل بحث (العنوان ومكان النشر والتاريخ)، وإن أدخلت الرابط فليكن رابطًا صحيحًا يبدأ بـ http.";
+      if (badIn) m = "أكمل بيانات كل بحث (عنوان البحث واسم المجلة وتاريخ النشر والرابط)، وليكن الرابط صحيحًا يبدأ بـ http.";
     }
     if (!m && q.type === "checks" && Array.isArray(v) && v.some(x => String(x).startsWith("أخرى"))) { const ot = form.querySelector(`[name="q${q.id}_other"]`); if (ot && !ot.value.trim()) m = "حدد الخيار الآخر."; }
     w.classList.toggle("bad", !!m); w.querySelector(".msg").textContent = m; return !m;

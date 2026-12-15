@@ -11,7 +11,8 @@ const FORMS = Object.keys(DEFS);
 const COLLEGES = [
   "كلية الطب البشري", "كلية طب الأسنان", "كلية العلاج الطبيعي", "كلية الطب البيطري", "كلية الهندسة",
   "كلية علوم الحاسب", "كلية الاقتصاد وإدارة الأعمال", "كلية الفنون البصرية والتصميم", "كلية علوم الطاقة",
-  "كلية تكنولوجيا العلوم الصحية التطبيقية"
+  "كلية تكنولوجيا العلوم الصحية التطبيقية",
+  "مركز البحوث والتطوير والابتكار للعلوم المتلاقية والتكنولوجيا البازغة بالجامعة (CoSet)"
 ];
 const UUID = /^[0-9a-f-]{36}$/i;
 const enc = encodeURIComponent;
@@ -104,7 +105,10 @@ function validate(def, a) {
       }
     }
     if (q.req && !v) bad.push(q.id);
-    if (v) stored[q.id] = v;
+    if (v) {
+      stored[q.id] = v;
+      if (q.groupMap && q.groupKey && q.groupMap[v]) stored[q.groupKey] = q.groupMap[v];
+    }
   }
   return { stored, bad: [...new Set(bad)] };
 }

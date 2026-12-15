@@ -58,8 +58,17 @@ function download(name, type, content) {
 }
 function csvOf(def, list) {
   const qs = allQs(def), Q = s => { s = String(s == null ? "" : s); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
-  const head = ["الاسم", "البريد", "تاريخ الإرسال", "آخر تحديث", ...qs.map(q => q.label)];
-  const rows = list.map(e => [e.name, e.email, fmtDate(e.createdAt), fmtDate(e.updatedAt), ...qs.map(q => { const v = e.a[q.id]; return v == null ? "" : fmtVal(q, v).replace(/\n/g, " | "); })]);
+  const cols = [];
+  qs.forEach(q => {
+    if (q.groupMap && q.groupKey) {
+      cols.push({ h: q.groupLabel || (q.label + " (التصنيف)"), get: e => e.a[q.groupKey] || q.groupMap[e.a[q.id]] || "" });
+      cols.push({ h: q.label, get: e => String(e.a[q.id] || "") });
+    } else {
+      cols.push({ h: q.label, get: e => { const v = e.a[q.id]; return v == null ? "" : fmtVal(q, v).replace(/\n/g, " | "); } });
+    }
+  });
+  const head = ["الاسم", "البريد", "تاريخ الإرسال", "آخر تحديث", ...cols.map(c => c.h)];
+  const rows = list.map(e => [e.name, e.email, fmtDate(e.createdAt), fmtDate(e.updatedAt), ...cols.map(c => c.get(e))]);
   return "\uFEFF" + [head, ...rows].map(r => r.map(Q).join(",")).join("\n");
 }
 const entryTitle = e => String((e.a && e.a[ADM.d.def.entryNameKey]) || e.name || "—");
@@ -96,8 +105,21 @@ const sh = t => `<div class="sh"><h2>${t}</h2></div>`;
 const scoped = () => ADM.col ? ADM.d.entries.filter(e => entryCollege(e) === ADM.col) : ADM.d.entries;
 function metricOf(e) { const m = ADM.d.def.metric; if (!m) return null; const v = e.a[m.id]; const n = v && typeof v === "object" ? +v.n : +v; return isFinite(n) && v != null && v !== "" ? n : null; }
 const isSingle = q => q.type === "select" || q.type === "radio";
+function tallyGroup(entries, q) {
+  const m = new Map();
+  entries.forEach(e => {
+    const v = (q.groupKey && e.a[q.groupKey]) || (e.a[q.id] && q.groupMap && q.groupMap[e.a[q.id]]) || "";
+    if (v) m.set(v, (m.get(v) || 0) + 1);
+  });
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
 function questionFig(en, q) {
   const rows = tally(en, q.id), answered = en.filter(e => e.a[q.id] != null && e.a[q.id] !== "" && !(Array.isArray(e.a[q.id]) && !e.a[q.id].length)).length;
+  if (q.groupMap) {
+    const grows = tallyGroup(en, q);
+    return fig(esc(q.groupLabel || q.label), "تصنيف المراحل الثلاث · " + answered + " إجابة", donut(grows)) +
+      fig(esc(q.label) + " (التفصيل)", "توزيع المستويات التسعة · " + answered + " إجابة", hbars(rows, answered, 10), "wide");
+  }
   const sub = isSingle(q) ? "اختيار واحد · " + answered + " إجابة" : "يمكن اختيار أكثر من إجابة · " + answered + " مجيب";
   const body = isSingle(q) && rows.length <= 6 ? donut(rows) : hbars(rows, answered, 10);
   return fig(esc(q.label), sub, body, isSingle(q) && rows.length <= 6 ? "" : "wide");
@@ -108,9 +130,9 @@ function insightsList(en) {
   if (col && !ADM.col) out.push(`الكلية الأكثر تمثيلًا هي <b>${esc(col[0])}</b> بـ ${col[1]} ${unit} (${P(col[1] / n)}).`);
   (d.def.groups || []).forEach(g => g.ids.forEach(id => {
     const q = qById(d.def, id); if (!q || !q.opts || out.length >= 7) return;
-    const r = tally(en, id)[0]; if (!r) return;
+    const r = (q.groupMap ? tallyGroup(en, q) : tally(en, id))[0]; if (!r) return;
     const base = en.filter(e => e.a[id] != null && e.a[id] !== "" && !(Array.isArray(e.a[id]) && !e.a[id].length)).length || 1;
-    if (isSingle(q) || r[1] / base >= 0.4) out.push(`${esc(q.label.replace(/[؟?]\s*$/, ""))}: الأعلى <b>${esc(r[0])}</b> (${P(r[1] / base)}).`);
+    if (isSingle(q) || r[1] / base >= 0.4) out.push(`${esc((q.groupLabel || q.label).replace(/[؟?]\s*$/, ""))}: الأعلى <b>${esc(r[0])}</b> (${P(r[1] / base)}).`);
   }));
   const m = d.def.metric, vals = en.map(metricOf).filter(v => v != null);
   if (m && vals.length) out.push(`<b>${vals.reduce((s, x) => s + x, 0)}</b> ${esc(m.unit || "")} إجمالًا، بمتوسط <b>${N1(mean(vals))}</b> لكل عضو، و${P(vals.filter(v => v === 0).length / vals.length)} لم يسجّلوا أي ${esc(m.unit || "")}.`);
