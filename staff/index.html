@@ -490,6 +490,7 @@ details.dd[open] summary{border-color:var(--accent)}
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
 
 <script src="/assets/csv.js"></script>
+<script src="/assets/xlsx.js"></script>
 <script>
 
 /* ===== إعدادات (لفريق تقنية المعلومات) =====
@@ -799,12 +800,13 @@ const cleanV=v=>Array.isArray(v)?v.map(cleanV):typeof v==="string"?v.replace(/[\
 function collectAnswers(){
   const a={}; ALL.forEach(q=>{ if(!visible(q)) return; const v=cleanV(val(q)); if(Array.isArray(v)?v.length:v) a[q.key]=v; }); return a;
 }
-function csvOf(list){
+function tableOf(list){
   // the program question exists once per college; in the file it is a single column
   const prog=progQs.map(q=>String(q.n)), qs=[];
   ALL.forEach(q=>{ if(!prog.includes(q.key)) qs.push(q); else if(q.key===prog[0]) qs.push({label:"البرنامج الأكاديمي",keys:prog}); });
-  return csvExport([{h:"آخر تحديث",get:r=>csvDate(r.ts)}],qs,list);
+  return exportRows([{h:"آخر تحديث",get:r=>csvDate(r.ts)}],qs,list);
 }
+const downloadXlsx=(name,rows)=>download(name+".xlsx",XLSX_TYPE,xlsxFile(rows));
 const labelMap=()=>Object.fromEntries(ALL.map(q=>[q.key,(q.n?q.n+". ":"")+q.label]));
 
 $("#send").onclick=async()=>{
@@ -824,10 +826,10 @@ $("#send").onclick=async()=>{
     const d=$("#done"); d.hidden=false;
     d.innerHTML=`<div class="done-box"><h2>${upd?"تم حفظ التعديلات":"تم إرسال الاستمارة"}</h2>
      <p class="lead">شكرًا لك، تم تسجيل بياناتك. ${upd?"استُهلكت موافقة التعديل، ولأي تعديل جديد أرسل طلبًا من صفحة حسابك.":"يمكنك مراجعة إجاباتك من صفحة حسابك، ولتعديلها لاحقًا أرسل طلب تعديل إلى المسؤول."}</p>
-     <div class="row"><a class="btn" href="#account">حسابي</a><button class="btn ghost" id="dj">تنزيل نسخة JSON</button><button class="btn ghost" id="dc">تنزيل نسخة CSV</button></div></div>`;
+     <div class="row"><a class="btn" href="#account">حسابي</a><button class="btn ghost" id="dj">تنزيل نسخة JSON</button><button class="btn ghost" id="dc">تنزيل نسخة Excel</button></div></div>`;
     const rec={id:"",ts:new Date().toISOString(),a};
     $("#dj").onclick=()=>download("response.json","application/json",JSON.stringify({questions:labelMap(),responses:[rec]},null,2));
-    $("#dc").onclick=()=>download("response.csv","text/csv;charset=utf-8",csvOf([rec]));
+    $("#dc").onclick=()=>downloadXlsx("response",tableOf([rec]));
     window.scrollTo({top:0});
     return;
   }
@@ -982,13 +984,13 @@ function renderData(){
   const canWipe=SOURCE==="cloud"||SOURCE==="local";
   box.innerHTML=`<div class="grid2">
    ${fig("الحالة","ملخص ما هو محفوظ حاليًّا",`<div class="kpis" style="margin-top:0"><div class="kpi"><b>${real}</b><span>استجابات حقيقية</span></div><div class="kpi"><b>${demo}</b><span>استجابات تجريبية</span></div></div><p class="src">المصدر: ${srcName()}</p>`)}
-   ${fig("تصدير","تنزيل كل الاستجابات الحقيقية",`<div class="row" style="justify-content:center"><button class="btn ghost" id="xj">JSON</button><button class="btn ghost" id="xc">CSV (Excel)</button></div>`)}
+   ${fig("تصدير","تنزيل كل الاستجابات الحقيقية",`<div class="row" style="justify-content:center"><button class="btn ghost" id="xj">JSON</button><button class="btn ghost" id="xc">Excel</button></div>`)}
    ${fig("استيراد","ضم ملف JSON سبق تصديره من هذه الاستمارة",`<div class="row" style="justify-content:center"><button class="btn ghost" id="im">اختيار ملف</button></div><p class="src" id="imMsg"></p>`)}
    ${fig("معاينة وتنظيف","المعاينة التجريبية لا تُحفظ في قاعدة البيانات",`<div class="row" style="justify-content:center"><button class="btn ghost" id="dm">${DEMO_ON?"إيقاف المعاينة التجريبية":"معاينة ببيانات تجريبية"}</button>${canWipe&&real?`<button class="btn ghost" id="ra">${delArmed?"تأكيد حذف كل الاستجابات":"حذف كل الاستجابات"}</button>`:""}</div>${delArmed?`<p class="src">سيُحذف كل ما هو محفوظ ولا يمكن التراجع. اضغط الزر مرة أخرى للتأكيد.</p>`:""}`)}
   </div>
   <p class="src" style="margin-top:28px">ملاحظة: ملفات التصدير تحتوي على بيانات شخصية، فاحرص على حفظها في مكان آمن.</p>`;
   $("#xj").onclick=()=>download("responses.json","application/json",JSON.stringify({questions:labelMap(),responses:REAL.map(({_doc,...r})=>r)},null,2));
-  $("#xc").onclick=()=>download("responses.csv","text/csv;charset=utf-8",csvOf(REAL));
+  $("#xc").onclick=()=>downloadXlsx("responses",tableOf(REAL));
   $("#im").onclick=()=>$("#fileIn").click();
   $("#dm").onclick=()=>{if(DEMO_ON){DEMO_ON=false;}else{addDemo();}syncResp();route();};
   const ra=$("#ra"); if(ra) ra.onclick=wipeAll;
@@ -1141,7 +1143,7 @@ const ADM_SECS=[
   {k:"people",t:"المستخدمون",i:"users",d:"كل المسجّلين وبيانات كل شخص",ok:()=>has("data"),v:()=>secPeople()},
   {k:"requests",t:"طلبات التعديل",i:"inbox",d:"الموافقة على طلبات تعديل الاستمارات أو رفضها",ok:()=>has("requests"),badge:pendN,v:()=>secRequests()},
   {k:"form",t:"حالة الاستمارة",i:"toggle",d:"فتح الاستمارة وإغلاقها وموعد الإغلاق",ok:()=>has("settings"),v:()=>secForm()},
-  {k:"export",t:"تصدير البيانات",i:"download",d:"تنزيل الاستجابات بصيغة CSV أو JSON",ok:()=>has("data"),v:()=>secExport()},
+  {k:"export",t:"تصدير البيانات",i:"download",d:"تنزيل الاستجابات بصيغة Excel أو CSV أو JSON",ok:()=>has("data"),v:()=>secExport()},
   {k:"passwords",t:"كلمات المرور",i:"key",d:"إعادة تعيين كلمة مرور مستخدم",ok:()=>has("passwords"),v:()=>secPasswords()},
   {k:"admins",t:"المسؤولون والصلاحيات",i:"users",d:"إضافة مسؤولين وتحديد صلاحياتهم وكلياتهم",ok:isOwner,v:()=>secAdmins()},
   {k:"logs",t:"سجل النشاط",i:"log",d:"كل ما يحدث في الموقع: الحسابات والاستمارات والطلبات وإجراءات الإدارة",ok:isOwner,v:()=>secLogs()}
@@ -1481,17 +1483,16 @@ function secPeople(){
     <select id="ppF" aria-label="الحالة"><option value="all">كل الحالات</option><option value="yes">أرسلوا الاستمارة</option><option value="no">لم يرسلوا (بلا كلية)</option><option value="pending">طلب تعديل معلّق</option></select>
     <select id="ppS" aria-label="الترتيب"><option value="new">الأحدث تسجيلًا</option><option value="name">الاسم</option><option value="hrsD">الساعات الأكثر</option><option value="hrsA">الساعات الأقل</option></select>
     <select id="ppC" aria-label="الكلية"><option value="">كل الكليات</option>${cols.map(c=>`<option value="${esc(c)}">${esc(CSHORT(c))}</option>`).join("")}</select></div>
-    <div class="pp-bar"><button class="btn ghost sm" type="button" id="ppCsv">تنزيل القائمة CSV</button></div>
+    <div class="pp-bar"><button class="btn ghost sm" type="button" id="ppXls">تنزيل القائمة Excel</button></div>
     <div class="amsg" id="ppM" role="status"></div><div id="ppList"></div></div>`;
   $("#ppF").value=PPL.f; $("#ppS").value=PPL.s; $("#ppC").disabled=PPL.f==="no"; $("#ppC").value=PPL.c;
   $("#ppQ").oninput=e=>{PPL.q=e.target.value;PPL.page=0;drawPeople();};
   $("#ppF").onchange=e=>{PPL.f=e.target.value;if(PPL.f==="no"){PPL.c="";$("#ppC").value="";}$("#ppC").disabled=PPL.f==="no";PPL.page=0;drawPeople();};
   $("#ppS").onchange=e=>{PPL.s=e.target.value;PPL.page=0;drawPeople();};
   $("#ppC").onchange=e=>{PPL.c=e.target.value;PPL.page=0;drawPeople();};
-  $("#ppCsv").onclick=()=>{
-    const Q=v=>{v=String(v==null?"":v); if(/^[=+\-@\t\r]/.test(v)) v="'"+v; return '"'+v.replace(/"/g,'""')+'"';};
-    const rows=[["الاسم","البريد","الكلية","ساعات أسبوعيًّا","آخر 4 أرقام","تاريخ التسجيل","أرسل الاستمارة","آخر تعديل","طلب التعديل"],...ppFiltered().map(u=>[u.name,u.email,u.college,u.hours==null?"":u.hours,u.last4,u.createdAt,u.submitted?"نعم":"لا",u.updatedAt||"",u.request])];
-    download("users.csv","text/csv;charset=utf-8","﻿"+rows.map(r=>r.map(Q).join(",")).join("\n"));
+  $("#ppXls").onclick=()=>{
+    const rows=[["الاسم","البريد","الكلية","ساعات أسبوعيًّا","آخر 4 أرقام","تاريخ التسجيل","أرسل الاستمارة","آخر تعديل","طلب التعديل"],...ppFiltered().map(u=>[u.name,u.email,u.college,u.hours==null?"":u.hours,u.last4,csvDate(u.createdAt),u.submitted?"نعم":"لا",csvDate(u.updatedAt),u.request])];
+    downloadXlsx("users",rows);
   };
   drawPeople();
 }
@@ -1530,7 +1531,7 @@ function drawPerson(){
     <div><dt>تاريخ التسجيل</dt><dd>${esc(fmtDate(p.createdAt))}</dd></div>
     <div><dt>الكلية</dt><dd>${esc(r?(collegeOfA(r.answers)||"—"):"—")}</dd></div>
     <div><dt>الاستمارة</dt><dd>${r?"أُرسلت "+esc(fmtDate(r.createdAt))+(r.updatedAt!==r.createdAt?" · آخر تعديل "+esc(fmtDate(r.updatedAt)):""):"لم يرسل بعد"}</dd></div></dl>
-    ${r?'<div class="row" style="margin-top:14px"><button class="btn sm" type="button" id="ppDlC">تنزيل CSV</button><button class="btn ghost sm" type="button" id="ppDlJ">تنزيل JSON</button></div>':""}</div>`+
+    ${r?'<div class="row" style="margin-top:14px"><button class="btn sm" type="button" id="ppDlX">تنزيل Excel</button><button class="btn ghost sm" type="button" id="ppDlJ">تنزيل JSON</button></div>':""}</div>`+
     ((has("requests")||has("data"))&&(!p.role||isOwner())?`<div class="adm-card"><h3>إجراءات إدارية</h3><p class="sub">تُسجَّل كل الإجراءات في سجل النشاط.</p>
       ${has("data")?`<div class="af"><label for="ppNm">الاسم (البيانات الشخصية)</label><div class="row" style="justify-content:flex-start;gap:8px"><input id="ppNm" type="text" maxlength="100" value="${esc(p.name)}" style="flex:1;min-width:200px"><button class="btn sm" type="button" id="ppNmB">حفظ الاسم</button></div></div>
       <div class="af"><label for="ppNi">الرقم القومي</label><div class="row" style="justify-content:flex-start;gap:8px"><input id="ppNi" type="text" dir="ltr" inputmode="numeric" maxlength="14" value="${esc(p.nid||"")}" placeholder="14 رقمًا" style="flex:1;min-width:200px"><button class="btn sm" type="button" id="ppNiB">حفظ الرقم القومي</button></div></div>`:""}
@@ -1551,7 +1552,7 @@ function drawPerson(){
   if($("#ppDel")) $("#ppDel").onclick=()=>{ if(confirm("حذف استمارة «"+p.name+"» نهائيًّا مع كل نسخها السابقة؟ لا يمكن التراجع، وسيستطيع المستخدم تقديم استمارة جديدة.")) act("delete_form",null,"تم حذف الاستمارة."); };
   if(r){
     const rec=[{id:p.id,ts:r.updatedAt,a:Object.assign({},r.answers)}], nm=(p.name||"user").replace(/[^\p{L}\p{N}]+/gu,"_").slice(0,40)||"user";
-    $("#ppDlC").onclick=()=>download("user-"+nm+".csv","text/csv;charset=utf-8",csvOf(rec));
+    $("#ppDlX").onclick=()=>downloadXlsx("user-"+nm,tableOf(rec));
     $("#ppDlJ").onclick=()=>download("user-"+nm+".json","application/json",JSON.stringify({person:p,questions:labelMap(),answers:r.answers,history:r.history,requests:d.requests},null,2));
   }
 }
@@ -1622,10 +1623,11 @@ function secForm(){
 function secExport(){
   const n=ADM.records.length, sc=ADM.me.colleges;
   $("#admSec").innerHTML=`<div class="adm-card adm-narrow"><h3>${n} استجابة</h3><p class="sub">${sc?"ضمن الكليات المسموح بها لك: "+esc(scopeText()):"من جميع الكليات"}</p>
-    <div class="row"><button class="btn" id="admCsv" type="button">تصدير CSV</button><button class="btn ghost" id="admJson" type="button">تصدير JSON</button><button class="btn ghost" id="admRef" type="button">تحديث البيانات</button></div>
+    <div class="row"><button class="btn" id="admXls" type="button">تصدير Excel</button><button class="btn ghost" id="admCsv" type="button">تصدير CSV</button><button class="btn ghost" id="admJson" type="button">تصدير JSON</button><button class="btn ghost" id="admRef" type="button">تحديث البيانات</button></div>
     <p class="adm-note warn" style="margin:16px 0 0">الملفات المصدّرة تحتوي بيانات شخصية. احفظها في مكان آمن.</p></div>`;
   $("#admRef").onclick=adminInit;
-  $("#admCsv").onclick=()=>download("responses.csv","text/csv;charset=utf-8",csvOf(ADM.records));
+  $("#admXls").onclick=()=>downloadXlsx("responses",tableOf(ADM.records));
+  $("#admCsv").onclick=()=>download("responses.csv","text/csv;charset=utf-8",csvFile(tableOf(ADM.records)));
   $("#admJson").onclick=()=>download("responses.json","application/json",JSON.stringify({questions:labelMap(),responses:ADM.records},null,2));
 }
 

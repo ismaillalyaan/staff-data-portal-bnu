@@ -1,5 +1,5 @@
 "use strict";
-/* CSV export shared by the staff, labs and faculty forms.
+/* Table and CSV export shared by the staff, labs and faculty forms.
    One row per response, the same columns every time, and values that Excel opens without changing them. */
 const CSV_SEP = " ؛ ";
 
@@ -44,9 +44,10 @@ function csvColumns(q) {
   return [col];
 }
 
+// All responses as a table (first row = titles), ready for csvFile() or xlsxFile().
 // base: columns before the answers [{ h, get: response => value }]; qs: questions in form order;
 // retired: { id: title } of questions that were removed from the form but still have saved answers.
-function csvExport(base, qs, list, retired) {
+function exportRows(base, qs, list, retired) {
   const known = new Set(qs.flatMap(q => q.keys || [q.key || q.id, q.groupKey]).filter(Boolean).map(String));
   const old = [...new Set(list.flatMap(r => Object.keys(r.a || {})))].filter(k => !known.has(k)).sort((x, y) => parseFloat(x) - parseFloat(y));
   const cols = [
@@ -55,5 +56,6 @@ function csvExport(base, qs, list, retired) {
   ].filter(c => !c.optional || list.some(r => csvText(c.get(r.a || {}))));
   const head = ["م", ...base.map(c => c.h), ...cols.map(c => c.h)];
   const rows = list.map((r, i) => [i + 1, ...base.map(c => c.get(r)), ...cols.map(c => c.get(r.a || {}))]);
-  return "\uFEFF" + [head, ...rows].map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  return [head, ...rows];
 }
+const csvFile = rows => "\uFEFF" + rows.map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";

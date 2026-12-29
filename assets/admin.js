@@ -1,7 +1,7 @@
 "use strict";
 /* Full admin console for the labs / faculty forms — matches the staff admin console:
    sidebar shell, overview, analytics, records (for multi-entry), people (search/filter/detail),
-   edit requests, form open/close, export CSV/JSON, password resets, admins & roles (owner), activity log (owner). */
+   edit requests, form open/close, export Excel/CSV/JSON, password resets, admins & roles (owner), activity log (owner). */
 const ADM = { d: null, sec: "home", col: "", err: "", own: "", editId: "", flash: null, openRec: "", recQ: "", recCol: "" };
 const PPL = { q: "", f: "all", s: "new", c: "", page: 0, id: "", det: null, err: "" };
 const PPL_PAGE = 25;
@@ -57,13 +57,14 @@ const okRes = r => r && r.status === 200 && r.j && r.j.ok;
 function download(name, type, content) {
   try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([content], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } catch (e) { /* ignore */ }
 }
-function csvOf(def, list) {
+function tableOf(def, list) {
   const qs = def.sections.flatMap(s => s.qs.map(q => Object.assign({ section: s.title || s.t }, q)));
-  return csvExport([
+  return exportRows([
     { h: "اسم صاحب الحساب", get: e => e.name }, { h: "بريد الحساب", get: e => e.email },
     { h: "تاريخ الإرسال", get: e => csvDate(e.createdAt) }, { h: "آخر تحديث", get: e => csvDate(e.updatedAt) }
   ], qs, list, def.retired);
 }
+const downloadXlsx = (name, rows) => download(name + ".xlsx", XLSX_TYPE, xlsxFile(rows));
 const entryTitle = e => String((e.a && e.a[ADM.d.def.entryNameKey]) || e.name || "—");
 const entryCollege = e => (e.a && e.a[ADM.d.def.collegeKey]) || "";
 function tally(entries, id) {
@@ -267,11 +268,11 @@ function secRecords() {
     `<div class="adm-card"><div class="pp-bar">
       <input id="recQ" type="search" placeholder="ابحث باسم المعمل أو المسجِّل أو البريد أو الكلية…" value="${esc(ADM.recQ)}">
       <select id="recC"><option value="">كل الكليات</option>${cols.map(c => `<option value="${esc(c)}"${c === ADM.recCol ? " selected" : ""}>${esc(CSHORT(c))}</option>`).join("")}</select>
-      <button type="button" class="btn sm" id="recCsv">تنزيل CSV</button>
+      <button type="button" class="btn sm" id="recXls">تنزيل Excel</button>
     </div><div id="recList"></div></div><div id="recDet"></div>`;
   $("#recQ").oninput = e => { ADM.recQ = e.target.value; drawRecords(); };
   $("#recC").onchange = e => { ADM.recCol = e.target.value; drawRecords(); };
-  $("#recCsv").onclick = () => download("records-" + FORM + ".csv", "text/csv;charset=utf-8", csvOf(d.def, recFiltered()));
+  $("#recXls").onclick = () => downloadXlsx("records-" + FORM, tableOf(d.def, recFiltered()));
   drawRecords();
 }
 function drawRecords() {
@@ -324,17 +325,16 @@ function secPeople() {
     <select id="ppF" aria-label="الحالة"><option value="all">كل الحالات</option><option value="yes">أرسلوا الاستمارة</option><option value="no">لم يرسلوا (بلا كلية)</option><option value="pending">طلب تعديل معلّق</option></select>
     <select id="ppS" aria-label="الترتيب"><option value="new">الأحدث تسجيلًا</option><option value="name">الاسم</option>${ADM.d.def.multi ? '<option value="cntD">الأكثر معامل</option>' : ""}</select>
     <select id="ppC" aria-label="الكلية"><option value="">كل الكليات</option>${cols.map(c => `<option value="${esc(c)}">${esc(CSHORT(c))}</option>`).join("")}</select></div>
-    <div class="pp-bar"><button class="btn ghost sm" type="button" id="ppCsv">تنزيل القائمة CSV</button></div>
+    <div class="pp-bar"><button class="btn ghost sm" type="button" id="ppXls">تنزيل القائمة Excel</button></div>
     <div class="amsg" id="ppM" role="status"></div><div id="ppList"></div></div>`;
   $("#ppF").value = PPL.f; $("#ppS").value = PPL.s; $("#ppC").disabled = PPL.f === "no"; $("#ppC").value = PPL.c;
   $("#ppQ").oninput = e => { PPL.q = e.target.value; PPL.page = 0; drawPeople(); };
   $("#ppF").onchange = e => { PPL.f = e.target.value; if (PPL.f === "no") { PPL.c = ""; $("#ppC").value = ""; } $("#ppC").disabled = PPL.f === "no"; PPL.page = 0; drawPeople(); };
   $("#ppS").onchange = e => { PPL.s = e.target.value; PPL.page = 0; drawPeople(); };
   $("#ppC").onchange = e => { PPL.c = e.target.value; PPL.page = 0; drawPeople(); };
-  $("#ppCsv").onclick = () => {
-    const Q = v => { v = String(v == null ? "" : v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
-    const rows = [["الاسم", "البريد", "الكلية", "آخر 4 أرقام", "تاريخ التسجيل", "أرسل الاستمارة", "عدد السجلات", "آخر تعديل", "طلب التعديل"], ...ppFiltered().map(u => [u.name, u.email, u.college, u.last4, u.createdAt, u.submitted ? "نعم" : "لا", u.count || 0, u.updatedAt || "", u.request])];
-    download("users-" + FORM + ".csv", "text/csv;charset=utf-8", "\uFEFF" + rows.map(r => r.map(Q).join(",")).join("\n"));
+  $("#ppXls").onclick = () => {
+    const rows = [["الاسم", "البريد", "الكلية", "آخر 4 أرقام", "تاريخ التسجيل", "أرسل الاستمارة", "عدد السجلات", "آخر تعديل", "طلب التعديل"], ...ppFiltered().map(u => [u.name, u.email, u.college, u.last4, csvDate(u.createdAt), u.submitted ? "نعم" : "لا", u.count || 0, csvDate(u.updatedAt), u.request])];
+    downloadXlsx("users-" + FORM, rows);
   };
   drawPeople();
 }
@@ -384,7 +384,7 @@ function drawPerson() {
     <div><dt>تاريخ التسجيل</dt><dd>${esc(fmtDate(p.createdAt))}</dd></div>
     <div><dt>الكلية</dt><dd>${esc(lastCol)}</dd></div>
     <div><dt>السجلات</dt><dd>${entries.length ? entries.length + " " + (def.unit || "استمارة") : "لم يرسل بعد"}</dd></div></dl>
-    ${entries.length ? '<div class="row" style="margin-top:14px"><button class="btn sm" type="button" id="ppDlC">تنزيل CSV</button><button class="btn ghost sm" type="button" id="ppDlJ">تنزيل JSON</button></div>' : ""}</div>` +
+    ${entries.length ? '<div class="row" style="margin-top:14px"><button class="btn sm" type="button" id="ppDlX">تنزيل Excel</button><button class="btn ghost sm" type="button" id="ppDlJ">تنزيل JSON</button></div>' : ""}</div>` +
     (has("data") && (!p.role || isOwner()) ? `<div class="adm-card"><h3>إجراءات إدارية</h3><p class="sub">تُسجَّل كل الإجراءات في سجل النشاط.</p>
       <div class="af"><label for="ppNm">الاسم (البيانات الشخصية)</label><div class="row" style="justify-content:flex-start;gap:8px"><input id="ppNm" type="text" maxlength="100" value="${esc(p.name)}" style="flex:1;min-width:200px"><button class="btn sm" type="button" id="ppNmB">حفظ الاسم</button></div></div>
       <div class="af"><label for="ppNi">الرقم القومي</label><div class="row" style="justify-content:flex-start;gap:8px"><input id="ppNi" type="text" dir="ltr" inputmode="numeric" maxlength="14" value="${esc(p.nid || "")}" placeholder="14 رقمًا" style="flex:1;min-width:200px"><button class="btn sm" type="button" id="ppNiB">حفظ الرقم القومي</button></div></div>
@@ -430,7 +430,7 @@ function drawPerson() {
   if (entries.length) {
     const nm = (p.name || "user").replace(/[^\p{L}\p{N}]+/gu, "_").slice(0, 40) || "user";
     const list = entries.map(en => ({ name: p.name, email: p.email, createdAt: en.createdAt, updatedAt: en.updatedAt, a: en.answers }));
-    $("#ppDlC").onclick = () => download("user-" + FORM + "-" + nm + ".csv", "text/csv;charset=utf-8", csvOf(def, list));
+    $("#ppDlX").onclick = () => downloadXlsx("user-" + FORM + "-" + nm, tableOf(def, list));
     $("#ppDlJ").onclick = () => download("user-" + FORM + "-" + nm + ".json", "application/json", JSON.stringify({ person: p, entries, requests: d.requests }, null, 2));
   }
 }
@@ -487,10 +487,11 @@ function secForm() {
 function secExport() {
   const d = ADM.d, n = d.entries.length, sc = d.me.colleges;
   $("#admSec").innerHTML = `<div class="adm-card adm-narrow"><h3>${n} ${d.def.multi ? "معمل مسجّل" : "استجابة"}</h3><p class="sub">${sc ? "ضمن الكليات المسموح بها لك: " + esc(scopeText()) : "من جميع الكليات"}</p>
-    <div class="row"><button class="btn" id="admCsv" type="button">تصدير CSV</button><button class="btn ghost" id="admJson" type="button">تصدير JSON</button><button class="btn ghost" id="admRef" type="button">تحديث البيانات</button></div>
+    <div class="row"><button class="btn" id="admXls" type="button">تصدير Excel</button><button class="btn ghost" id="admCsv" type="button">تصدير CSV</button><button class="btn ghost" id="admJson" type="button">تصدير JSON</button><button class="btn ghost" id="admRef" type="button">تحديث البيانات</button></div>
     <p class="adm-note warn" style="margin:16px 0 0">الملفات المصدّرة تحتوي بيانات شخصية. احفظها في مكان آمن.</p></div>`;
   $("#admRef").onclick = refreshAdmin;
-  $("#admCsv").onclick = () => download("responses-" + FORM + ".csv", "text/csv;charset=utf-8", csvOf(d.def, d.entries));
+  $("#admXls").onclick = () => downloadXlsx("responses-" + FORM, tableOf(d.def, d.entries));
+  $("#admCsv").onclick = () => download("responses-" + FORM + ".csv", "text/csv;charset=utf-8", csvFile(tableOf(d.def, d.entries)));
   $("#admJson").onclick = () => download("responses-" + FORM + ".json", "application/json", JSON.stringify({ form: FORM, questions: Object.fromEntries(allQs(d.def).map(q => [q.id, q.label])), responses: d.entries }, null, 2));
 }
 
