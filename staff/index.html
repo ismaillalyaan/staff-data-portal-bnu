@@ -489,6 +489,7 @@ details.dd[open] summary{border-color:var(--accent)}
 <div id="site-footer"><!-- IT: place the organization footer here --></div>
 <input type="file" id="fileIn" accept=".json,application/json" hidden>
 
+<script src="/assets/csv.js"></script>
 <script>
 
 /* ===== إعدادات (لفريق تقنية المعلومات) =====
@@ -799,11 +800,10 @@ function collectAnswers(){
   const a={}; ALL.forEach(q=>{ if(!visible(q)) return; const v=cleanV(val(q)); if(Array.isArray(v)?v.length:v) a[q.key]=v; }); return a;
 }
 function csvOf(list){
-  const keys=ALL.filter(q=>list.some(r=>r.a&&r.a[q.key]!=null));
-  const Q=s=>{s=String(s); if(/^[=+\-@\t\r]/.test(s)) s="'"+s; return '"'+s.replace(/"/g,'""')+'"';};
-  const head=["المعرف","التاريخ",...keys.map(q=>(q.n?q.n+". ":"")+q.label)];
-  const rows=list.map(r=>[r.id,r.ts,...keys.map(q=>{const v=r.a[q.key];return v==null?"":Array.isArray(v)?v.join(" | "):v;})]);
-  return "﻿"+[head,...rows].map(r=>r.map(Q).join(",")).join("\n");
+  // the program question exists once per college; in the file it is a single column
+  const prog=progQs.map(q=>String(q.n)), qs=[];
+  ALL.forEach(q=>{ if(!prog.includes(q.key)) qs.push(q); else if(q.key===prog[0]) qs.push({label:"البرنامج الأكاديمي",keys:prog}); });
+  return csvExport([{h:"آخر تحديث",get:r=>csvDate(r.ts)}],qs,list);
 }
 const labelMap=()=>Object.fromEntries(ALL.map(q=>[q.key,(q.n?q.n+". ":"")+q.label]));
 

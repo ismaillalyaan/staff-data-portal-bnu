@@ -58,19 +58,11 @@ function download(name, type, content) {
   try { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([content], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); } catch (e) { /* ignore */ }
 }
 function csvOf(def, list) {
-  const qs = allQs(def), Q = s => { s = String(s == null ? "" : s); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
-  const cols = [];
-  qs.forEach(q => {
-    if (q.groupMap && q.groupKey) {
-      cols.push({ h: q.groupLabel || (q.label + " (التصنيف)"), get: e => e.a[q.groupKey] || q.groupMap[e.a[q.id]] || "" });
-      cols.push({ h: q.label, get: e => String(e.a[q.id] || "") });
-    } else {
-      cols.push({ h: q.label, get: e => { const v = e.a[q.id]; return v == null ? "" : fmtVal(q, v).replace(/\n/g, " | "); } });
-    }
-  });
-  const head = ["الاسم", "البريد", "تاريخ الإرسال", "آخر تحديث", ...cols.map(c => c.h)];
-  const rows = list.map(e => [e.name, e.email, fmtDate(e.createdAt), fmtDate(e.updatedAt), ...cols.map(c => c.get(e))]);
-  return "\uFEFF" + [head, ...rows].map(r => r.map(Q).join(",")).join("\n");
+  const qs = def.sections.flatMap(s => s.qs.map(q => Object.assign({ section: s.title || s.t }, q)));
+  return csvExport([
+    { h: "اسم صاحب الحساب", get: e => e.name }, { h: "بريد الحساب", get: e => e.email },
+    { h: "تاريخ الإرسال", get: e => csvDate(e.createdAt) }, { h: "آخر تحديث", get: e => csvDate(e.updatedAt) }
+  ], qs, list, def.retired);
 }
 const entryTitle = e => String((e.a && e.a[ADM.d.def.entryNameKey]) || e.name || "—");
 const entryCollege = e => (e.a && e.a[ADM.d.def.collegeKey]) || "";
